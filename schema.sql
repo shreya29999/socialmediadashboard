@@ -297,7 +297,7 @@ ALTER SEQUENCE public.rag_chat_history_id_seq OWNED BY public.rag_chat_history.i
 CREATE TABLE public.scheduled_posts (
     id integer NOT NULL,
     template_id integer NOT NULL,
-    scheduled_at timestamp without time zone NOT NULL,
+    scheduled_at timestamp without time zone,
     confirmation_sent_at timestamp without time zone,
     confirmation_token text,
     superadmin_token text,

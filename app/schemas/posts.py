@@ -77,9 +77,12 @@ class GeneratePostRequest(BaseModel):
         default=True,
         description="Whether to generate an AI image for the post.",
     )
+    scheduled_at: Optional[datetime] = None
+
+
+class SubmitPostRequest(BaseModel):
     scheduled_at: datetime
 
-    
 
 
 class GeneratedPostResponse(BaseModel):
@@ -92,5 +95,5 @@ class GeneratedPostResponse(BaseModel):
     caption: str
     image_prompt: str
     image_url: Optional[str] = None
-    status: str = "generated"
+    status: str = "draft"
     scheduled_at: Optional[str] = None

@@ -47,6 +47,7 @@ from app.repositories.worker_repository import create_post_targets
 from app.schemas.posts import (
     CreatePostRequest,
     GeneratePostRequest,   
+    SubmitPostRequest,
     UpdatePostRequest,
 )
 from app.services.email import send_confirmation_email
@@ -54,6 +55,7 @@ from app.services.email import send_confirmation_email
 from app.workers.tasks import (
     publish_post_task,
     generate_post_task,
+    send_confirmation_task,
 )
 from app.workers.celery_app import celery_app
 
@@ -250,6 +252,10 @@ def create_post(
                 "scheduled_at": scheduled_date.isoformat(),
             }
         )
+
+    # Trigger approval emails immediately after the scheduled posts exist.
+    # The periodic task remains as a fallback for posts created elsewhere.
+    send_confirmation_task.delay()
 
     # ---------------------------------------------------------
     # 8. Response
@@ -472,6 +478,7 @@ def edit_post(
         )
 
     if post["status"] not in (
+        "draft",
         "scheduled",
         "awaiting_hr_approval",
     ):
@@ -494,6 +501,12 @@ def edit_post(
     if req.scheduled_at is not None:
         updates.append("scheduled_at")
 
+    if post["status"] == "draft" and req.scheduled_at is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="Submit the draft to schedule it",
+        )
+
     if not updates:
         raise HTTPException(
             status_code=400,
@@ -501,10 +514,9 @@ def edit_post(
         )
 
     template_data = {}
-    post_data = {
-        "status": "scheduled",
-        "clear_confirmation": True,
-    }
+    post_data = {"clear_confirmation": True}
+    if post["status"] != "draft":
+        post_data["status"] = "scheduled"
 
     if req.content_text is not None:
         template_data["content_text"] = req.content_text
@@ -532,6 +544,9 @@ def edit_post(
             post["template_id"],
             **template_data,
         )
+
+    if req.scheduled_at is not None:
+        send_confirmation_task.delay()
 
     return {
         "message": f"Post {post_id} updated ✅",
@@ -568,6 +583,42 @@ def delete_post(
 
     return {
         "message": f"Post {post_id} deleted ✅",
+    }
+
+
+@router.post("/posts/{post_id}/submit", status_code=202)
+def submit_draft_for_approval(
+    post_id: int,
+    req: SubmitPostRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    post = get_post_by_id(post_id)
+
+    if not post:
+        raise HTTPException(status_code=404, detail="Post not found")
+
+    if post["user_id"] != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not your post")
+
+    if post["status"] != "draft":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot submit post with status: {post['status']}",
+        )
+
+    update_post(
+        post_id,
+        scheduled_at=req.scheduled_at,
+        status="scheduled",
+        clear_confirmation=True,
+    )
+    send_confirmation_task.delay()
+
+    return {
+        "message": f"Post {post_id} submitted for approval",
+        "post_id": post_id,
+        "status": "scheduled",
+        "scheduled_at": req.scheduled_at.isoformat(),
     }
 
 
@@ -878,6 +929,23 @@ def repost(
         approve_url=approve_url,
         reject_url=reject_url,
     )
+
+    if owner.get("admin_id"):
+        admin = get_user_by_id(owner["admin_id"])
+        if admin:
+            from app.services.email import send_admin_approval_email
+            send_admin_approval_email(
+                to_email=admin["email"],
+                post_content=req.content_text,
+                platforms=req.platforms,
+                scheduled_at=scheduled_str,
+                approve_url="",
+                reject_url="",
+                hr_status="pending",
+                user_email=owner["email"],
+                post_url=f"{BASE_URL}/admin/pending",
+                decision_ready=False,
+            )
 
     create_notification(
         user_id=user_id,

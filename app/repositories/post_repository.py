@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import Date, cast, delete, func, select
 
@@ -131,11 +131,12 @@ def create_ai_generated_post(
     content_text: str,
     media_url: str | None,
     platforms: list[str],
-    scheduled_at: datetime,
+    scheduled_at: datetime | None,
     trigger_type: str | None,
     trigger_name: str | None,
 ):
     with SessionLocal() as db:
+        template_start_date = scheduled_at or datetime.now(timezone.utc)
         template = PostTemplate(
             user_id=user_id,
             content_text=content_text,
@@ -143,7 +144,7 @@ def create_ai_generated_post(
             platforms=list(platforms or []),
             recurrence_type="ONE_TIME",
             interval_days=1,
-            start_date=scheduled_at,
+            start_date=template_start_date,
             timezone="UTC",
         )
         db.add(template)
@@ -151,8 +152,8 @@ def create_ai_generated_post(
 
         post = ScheduledPost(
             template_id=template.id,
-            scheduled_at=scheduled_at,
-            status="scheduled",
+            scheduled_at=None,
+            status="draft",
             ai_generated=True,
             trigger_type=trigger_type,
             trigger_name=trigger_name,
@@ -192,11 +193,17 @@ def approve_post(post_id: int):
         return {"id": post.id, "status": post.status, "approved_at": post.approved_at}
 
 
-def create_scheduled_post(template_id: int, scheduled_at: datetime, reposted_from_id: int | None = None):
+def create_scheduled_post(
+    template_id: int,
+    scheduled_at: datetime | None,
+    reposted_from_id: int | None = None,
+    status: str = "scheduled",
+):
     with SessionLocal() as db:
         post = ScheduledPost(
             template_id=template_id,
             scheduled_at=scheduled_at,
+            status=status,
             reposted_from_id=reposted_from_id,
         )
         db.add(post)

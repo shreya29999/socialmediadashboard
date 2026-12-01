@@ -70,6 +70,7 @@ REDIS_SOCKET_TIMEOUT = float(
 # STATUS LIST
 
 STATUS_LIST = [
+    "draft",
     "scheduled",
     "awaiting_hr_approval",
     "awaiting_admin_approval",

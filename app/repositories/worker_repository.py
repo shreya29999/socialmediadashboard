@@ -77,7 +77,6 @@ def get_posts_due_for_confirmation():
             .where(
                 ScheduledPost.status == "scheduled",
                 PostTemplate.status == "active",
-                User.admin_id.is_not(None),
                 ScheduledPost.confirmation_sent_at.is_(None),
             )
         )
@@ -303,9 +302,20 @@ def save_confirmation_token(post_id: int, token: str):
             return False
 
         post.confirmation_token = token
-        post.confirmation_sent_at = datetime.now(timezone.utc)
         post.token_used = False
 
+        db.commit()
+        return True
+
+
+def mark_confirmation_sent(post_id: int):
+    with SessionLocal() as db:
+        post = db.get(ScheduledPost, post_id)
+
+        if not post:
+            return False
+
+        post.confirmation_sent_at = datetime.now(timezone.utc)
         db.commit()
         return True
 

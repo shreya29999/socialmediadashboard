@@ -15,6 +15,7 @@ from app.repositories.worker_repository import (
     update_target_status,
     create_post_targets,
     save_confirmation_token,
+    mark_confirmation_sent,
     get_post_by_token,
     approve_post,
     reject_post,
@@ -122,26 +123,61 @@ def send_confirmation_task():
     if not posts:
         return
     for post in posts:
+        approval_started = False
+        confirmation_email_sent = False
         try:
             if post["confirmation_sent_at"]:
                 continue
             owner = get_user_by_id(post["user_id"])
             raw_token = generate_confirmation_token()
             hashed = hash_token(raw_token)
-            save_confirmation_token(post["id"], hashed)
+            if not save_confirmation_token(post["id"], hashed):
+                raise RuntimeError(f"Could not save confirmation token for post {post['id']}")
             create_approval_stage(post["id"])
             update_post_status(post["id"], "awaiting_hr_approval")
+            approval_started = True
             approve_url = f"{BASE_URL}/approvals/{post['id']}/hr-approve?token={raw_token}"
             reject_url = f"{BASE_URL}/approvals/{post['id']}/hr-reject?token={raw_token}"
             scheduled_at = post["scheduled_at"].strftime("%B %d, %Y at %I:%M %p UTC")
-            send_confirmation_email(
+            confirmation_email_sent = send_confirmation_email(
                 to_email=owner["email"],
                 post_content=post["content_text"],
                 platforms=post["platforms"],
                 scheduled_at=scheduled_at,
                 approve_url=approve_url,
                 reject_url=reject_url,
+                post_url=f"{BASE_URL}/posts/{post['id']}",
             )
+            if not confirmation_email_sent:
+                update_post_status(post["id"], "scheduled")
+                approval_started = False
+                logger.error("Confirmation email delivery failed for post %s", post["id"])
+                continue
+            if not mark_confirmation_sent(post["id"]):
+                raise RuntimeError(f"Could not mark confirmation sent for post {post['id']}")
+            if owner.get("admin_id"):
+                admin = get_user_by_id(owner["admin_id"])
+                if admin:
+                    send_admin_approval_email(
+                        to_email=admin["email"],
+                        post_content=post["content_text"],
+                        platforms=post["platforms"],
+                        scheduled_at=scheduled_at,
+                        approve_url="",
+                        reject_url="",
+                        hr_status="pending",
+                        user_email=owner["email"],
+                        post_url=f"{BASE_URL}/admin/pending",
+                        decision_ready=False,
+                    )
+                    create_notification(
+                        user_id=admin["id"],
+                        type="admin_post_scheduled",
+                        title="Post scheduled for review",
+                        message=f"A post from {owner['email']} is awaiting HR review.",
+                        link="/admin/pending",
+                        post_id=post["id"],
+                    )
             create_notification(
                 user_id=post["user_id"],
                 type="hr_approval_requested",
@@ -152,6 +188,11 @@ def send_confirmation_task():
             )
             logger.info("HR confirmation sent for post %s", post["id"])
         except Exception:
+            if approval_started and not confirmation_email_sent:
+                try:
+                    update_post_status(post["id"], "scheduled")
+                except Exception:
+                    logger.exception("Failed to restore post %s after confirmation failure", post["id"])
             logger.exception("Failed to send confirmation for post %s", post["id"])
 
 
@@ -191,6 +232,7 @@ def _escalate_to_admin(post_id: int, hr_status: str, hr_reason: str = None):
             hr_reason=hr_reason,
             user_email=user["email"],
             brand_name="",
+            post_url=f"{BASE_URL}/posts/{post_id}",
         )
         create_notification(
             user_id=admin["id"],
@@ -1048,6 +1090,7 @@ def _generate_next_occurrence(post: dict):
             return
         new_post = create_scheduled_post(template["id"], next_date)
         increment_occurrence_count(template["id"])
+        send_confirmation_task.delay()
         logger.info("Next occurrence created: %s (post id: %s)", next_date, new_post["id"])
     except Exception:
         logger.exception("Failed to generate next occurrence")

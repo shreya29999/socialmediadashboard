@@ -37,3 +37,38 @@ def test_generate_ai_posts_task_uses_repository_for_duplicate_and_creation(monke
     assert calls["duplicate_check"] == (4, "Launch day")
     assert calls["create"]["user_id"] == 4
     assert calls["create"]["content_text"] == "A useful update"
+
+
+def test_generate_post_task_does_not_submit_generated_draft(monkeypatch):
+    from app.workers import tasks
+
+    calls = []
+
+    async def generate_and_store(**kwargs):
+        return {
+            "post_id": 91,
+            "status": "draft",
+            "scheduled_at": None,
+        }
+
+    monkeypatch.setattr(
+        tasks.PostService,
+        "generate_and_store",
+        staticmethod(generate_and_store),
+    )
+    monkeypatch.setattr(
+        tasks.send_confirmation_task,
+        "delay",
+        lambda: calls.append("confirmation"),
+    )
+
+    result = tasks.generate_post_task.run(
+        user_id=4,
+        title="Launch update",
+        platforms=["linkedin"],
+        generate_image=False,
+    )
+
+    assert result["status"] == "draft"
+    assert result["scheduled_at"] is None
+    assert calls == []

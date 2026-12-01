@@ -243,7 +243,7 @@ class ScheduledPost(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     template_id: Mapped[int] = mapped_column(ForeignKey("post_templates.id", ondelete="CASCADE"), nullable=False)
-    scheduled_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    scheduled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     confirmation_sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     confirmation_token: Mapped[str | None] = mapped_column(Text, nullable=True)
     superadmin_token: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -1,6 +1,19 @@
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
+
+
+def _format_platforms(platforms) -> str:
+    """Format flat or nested platform lists for email templates."""
+    flattened = []
+    pending = list(platforms or [])
+    while pending:
+        platform = pending.pop(0)
+        if isinstance(platform, (list, tuple, set)):
+            pending[0:0] = list(platform)
+        elif platform:
+            flattened.append(str(platform).upper())
+    return " + ".join(flattened)
 from dotenv import load_dotenv
 import os
 
@@ -38,13 +51,15 @@ def send_confirmation_email(
     platforms: list,
     scheduled_at: str,
     approve_url: str,
-    reject_url: str
+    reject_url: str,
+    post_url: str = "",
 ):    
-    platforms_text = " + ".join([p.upper() for p in platforms])
+    platforms_text = _format_platforms(platforms)
     html_body = f"""
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
         <h2 style="color: #2c3e50;">⏰ Your post is ready to go live</h2>
-        <p>Your scheduled post needs your approval before publishing:</p>
+        <p>Your scheduled post needs your approval before publishing. Review the full post in the dashboard:</p>
+        {f'<p><a href="{post_url}">View this post</a></p>' if post_url else ''}
         <div style="background: #f4f4f4; padding: 15px; border-radius: 8px; margin: 20px 0;">
             <p><strong>📝 Content:</strong> {post_content}</p>
             <p><strong>📱 Platforms:</strong> {platforms_text}</p>
@@ -85,7 +100,7 @@ def send_success_email(
     published_at: str
 ):
     
-    platforms_text = " + ".join([p.upper() for p in platforms])
+    platforms_text = _format_platforms(platforms)
 
     html_body = f"""
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
@@ -117,7 +132,7 @@ def send_failure_email(
     error: str
 ):
     
-    platforms_text = " + ".join([p.upper() for p in failed_platforms])
+    platforms_text = _format_platforms(failed_platforms)
 
     html_body = f"""
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
@@ -175,9 +190,11 @@ def send_admin_approval_email(
     hr_status: str,
     hr_reason: str = None,
     user_email: str = "",
-    brand_name: str = ""
+    brand_name: str = "",
+    post_url: str = "",
+    decision_ready: bool = True,
 ):
-    platforms_text = " + ".join([p.upper() for p in platforms])
+    platforms_text = _format_platforms(platforms)
     hr_decision_html = (
         f"""<div style="background:#edf7e6;border-left:4px solid #2f6b10;padding:10px 14px;border-radius:6px;margin:12px 0;">
             <strong>✅ HR Approved</strong> — ready for your review
@@ -189,29 +206,27 @@ def send_admin_approval_email(
             <br><small style="color:#666;">You can still approve this post to override HR's decision.</small>
         </div>"""
     )
+    decision_actions = (
+        f'''<p>As Admin, your decision is final regardless of HR's action:</p>
+        <div style="margin:30px 0;">
+          <a href="{approve_url}" style="background:#27ae60;color:white;padding:12px 24px;text-decoration:none;border-radius:6px;margin-right:15px;">✅ APPROVE &amp; PUBLISH</a>
+          <a href="{reject_url}" style="background:#e74c3c;color:white;padding:12px 24px;text-decoration:none;border-radius:6px;">❌ REJECT POST</a>
+        </div>'''
+        if decision_ready else
+        "<p>This is an early review copy. HR approval is pending; you will receive decision links after HR reviews the post.</p>"
+    )
     html_body = f"""
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
         <h2 style="color: #2c3e50;">🔍 Admin Review Required</h2>
         <p>A post from <strong>{user_email}</strong>{f' ({brand_name})' if brand_name else ''} needs your final approval.</p>
+        {f'<p><a href="{post_url}">View this post in the dashboard</a></p>' if post_url else ''}
         {hr_decision_html}
         <div style="background: #f4f4f4; padding: 15px; border-radius: 8px; margin: 20px 0;">
             <p><strong>📝 Content:</strong> {post_content}</p>
             <p><strong>📱 Platforms:</strong> {platforms_text}</p>
             <p><strong>🕐 Scheduled:</strong> {scheduled_at}</p>
         </div>
-        <p>As Admin, your decision is final regardless of HR's action:</p>
-        <div style="margin: 30px 0;">
-            <a href="{approve_url}"
-               style="background: #27ae60; color: white; padding: 12px 24px;
-                      text-decoration: none; border-radius: 6px; margin-right: 15px;">
-               ✅ APPROVE & PUBLISH
-            </a>
-            <a href="{reject_url}"
-               style="background: #e74c3c; color: white; padding: 12px 24px;
-                      text-decoration: none; border-radius: 6px;">
-               ❌ REJECT POST
-            </a>
-        </div>
+        {decision_actions}
     </div>
     """
     return send_email(

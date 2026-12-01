@@ -63,17 +63,15 @@ class PostService:
                     user_id,
                 ) 
 
-        if scheduled_at is None:
-            scheduled_at = datetime.now(timezone.utc) 
-
+        template_start_date = scheduled_at or datetime.now(timezone.utc)
         template = create_post_template(
             user_id=user_id,
             content_text=caption,
             media_url=image_url,
-            platforms=[platforms],
+            platforms=platforms,
             recurrence_type="ONE_TIME",
             interval_days=1,
-            start_date=scheduled_at,
+            start_date=template_start_date,
             end_date=None,
             max_occurrences=1,
             timezone="UTC",
@@ -82,7 +80,8 @@ class PostService:
 
         post = create_scheduled_post(
             template["id"],
-            scheduled_at,
+            None,
+            status="draft",
         )
 
         post_id = post["id"]
@@ -107,8 +106,8 @@ class PostService:
             "caption": caption,
             "image_prompt": image_prompt,
             "image_url": image_url,
-            "status": "generated",
-            "scheduled_at": scheduled_at.isoformat(),
+            "status": "draft",
+            "scheduled_at": None,
         }
               
             
