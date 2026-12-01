@@ -1032,6 +1032,13 @@ async def generate_media_url(image_prompt: str, profile: dict) -> str:
 # ============================================================
 
 async def fetch_holidays(country_code: str, year: int = None) -> list:
+    country_code = (country_code or "").strip().upper()
+    if not country_code:
+        logger.warning("Skipping Calendarific: country code is empty")
+        return []
+    if not CALENDARIFIC_API_KEY:
+        logger.warning("Skipping Calendarific: CALENDARIFIC_API_KEY is not configured")
+        return []
     if not year:
         year = datetime.now().year
 
@@ -1049,8 +1056,18 @@ async def fetch_holidays(country_code: str, year: int = None) -> list:
                 },
             )
 
+            if resp.status_code == 401:
+                logger.error("Calendarific rejected the API key (401)")
+                return []
+            resp.raise_for_status()
             data = resp.json()
-            holidays = data.get("response", {}).get("holidays", [])
+            if not isinstance(data, dict):
+                logger.error("Unexpected Calendarific response type: %s", type(data).__name__)
+                return []
+            holidays = (data.get("response") or {}).get("holidays", [])
+            if not isinstance(holidays, list):
+                logger.error("Unexpected Calendarific holidays payload")
+                return []
 
             if not holidays:
                 logger.warning(
@@ -1726,14 +1743,23 @@ Do not return code fences.
             temperature=0.7,
         )
 
-        raw = (
-            raw
-            .replace("```json", "")
-            .replace("```", "")
-            .strip()
-        )
-
-        result = json.loads(raw)
+        raw = raw.strip()
+        if raw.startswith("```"):
+            raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+        try:
+            result = json.loads(raw)
+        except json.JSONDecodeError:
+            # Ask the provider for constrained JSON, which avoids truncation or
+            # unescaped quotes in free-form model output.
+            raw = generate_llm_response(
+                messages=[{"role": "user", "content": prompt}],
+                max_tokens=700,
+                temperature=0.3,
+                json_mode=True,
+            )
+            result = json.loads(raw)
+        if not isinstance(result, dict):
+            raise ValueError("LLM response must be a JSON object")
 
         return {
             "caption": result.get("caption", "").strip(),
