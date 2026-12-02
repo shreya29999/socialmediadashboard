@@ -326,6 +326,9 @@ def delete_brand(
         if membership is None:
             return None
 
+        if membership.role != "owner":
+            return False
+
         brand = db.get(Brand, brand_id)
 
         if brand is None:

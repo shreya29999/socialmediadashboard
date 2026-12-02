@@ -4,9 +4,9 @@ from app.repositories.brand_repository import (
     get_brands,
     get_brand_by_id,
     set_default_brand,
+    delete_brand,
 )
 from app.api.dependencies import get_current_user
-from app.repositories.brand_repository import create_brand
 from app.schemas.brands import BrandCreate, BrandResponse
 
 
@@ -78,6 +78,35 @@ def get_user_brand(
         )
 
     return brand
+
+
+@router.delete("/{brand_id}")
+def delete_user_brand(
+    brand_id: int,
+    current_user: dict = Depends(get_current_user),
+):
+    result = delete_brand(
+        user_id=current_user["user_id"],
+        brand_id=brand_id,
+    )
+
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Brand not found",
+        )
+
+    if result is False:
+        raise HTTPException(
+            status_code=403,
+            detail="Only a brand owner can delete the brand",
+        )
+
+    return {
+        "message": "Brand deleted successfully",
+        "brand_id": brand_id,
+    }
+
 
 @router.patch("/{brand_id}/set-default")
 def make_default_brand(

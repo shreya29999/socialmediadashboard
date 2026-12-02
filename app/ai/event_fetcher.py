@@ -960,6 +960,7 @@ async def generate_media_url(image_prompt: str, profile: dict) -> str:
     image_bytes = await generate_post_image(image_prompt, profile)
 
     if not image_bytes:
+        logger.warning("Image provider returned no image bytes")
         return None
 
     # Company logo
@@ -1006,7 +1007,7 @@ async def generate_media_url(image_prompt: str, profile: dict) -> str:
     footer_url = profile.get("footer_url")
 
     if footer_enabled and footer_url:
-        image_bytes = await apply_footer_with_opencv(
+        footer_image = await apply_footer_with_opencv(
             image_bytes=image_bytes,
             footer_url=footer_url,
             footer_height=profile.get("footer_height", 60),
@@ -1015,9 +1016,10 @@ async def generate_media_url(image_prompt: str, profile: dict) -> str:
             footer_position_y=profile.get("footer_position_y", 0),
         )
 
-        if not image_bytes:
-            logger.warning("Footer branding failed")
-            return None
+        if footer_image:
+            image_bytes = footer_image
+        else:
+            logger.warning("Footer branding failed; keeping the generated image")
     else:
         logger.info(
             "Footer branding skipped | enabled=%s | has_url=%s",

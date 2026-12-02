@@ -51,12 +51,13 @@ class CreatePostRequest(BaseModel):
 
     max_occurrences: Optional[int] = None
 
-    timezone: Optional[str] = "UTC"
+    timezone: Optional[str] = None
 class UpdatePostRequest(BaseModel):
     content_text : Optional[str] = Field(None, min_length=1, max_length=2000)
     media_url    : Optional[str] = None
     platforms    : Optional[List[Platform]] = None
     scheduled_at : Optional[str] = None
+    timezone     : Optional[str] = None
 
 class GeneratePostRequest(BaseModel):
     """
@@ -82,6 +83,7 @@ class GeneratePostRequest(BaseModel):
 
 class SubmitPostRequest(BaseModel):
     scheduled_at: datetime
+    timezone: Optional[str] = None
 
 
 

@@ -264,6 +264,8 @@ def update_post_template(template_id: int, **kwargs):
             template.media_url = kwargs["media_url"]
         if "platforms" in kwargs and kwargs["platforms"] is not None:
             template.platforms = list(kwargs["platforms"])
+        if "timezone" in kwargs and kwargs["timezone"] is not None:
+            template.timezone = kwargs["timezone"]
 
         db.commit()
         return {
@@ -318,14 +320,16 @@ def delete_post(post_id: int):
         return {"id": post_id, "deleted": True}
 
 
-def get_posts_by_status(user_id: int, status: str):
+def get_posts_by_status(user_id: int, status: str | None = None):
     with SessionLocal() as db:
-        rows = db.execute(
+        stmt = (
             select(ScheduledPost)
             .join(PostTemplate, ScheduledPost.template_id == PostTemplate.id)
-            .where(PostTemplate.user_id == user_id, ScheduledPost.status == status)
-            .order_by(ScheduledPost.scheduled_at.asc())
-        ).scalars().all()
+            .where(PostTemplate.user_id == user_id)
+        )
+        if status is not None:
+            stmt = stmt.where(ScheduledPost.status == status)
+        rows = db.execute(stmt.order_by(ScheduledPost.scheduled_at.asc())).scalars().all()
 
         result = []
         for post in rows:
@@ -347,15 +351,17 @@ def get_posts_by_status(user_id: int, status: str):
         return result
 
 
-def get_posts_by_status_for_admin(admin_id: int, status: str):
+def get_posts_by_status_for_admin(admin_id: int, status: str | None = None):
     with SessionLocal() as db:
-        rows = db.execute(
+        stmt = (
             select(ScheduledPost)
             .join(PostTemplate, ScheduledPost.template_id == PostTemplate.id)
             .join(User, PostTemplate.user_id == User.id)
-            .where(User.admin_id == admin_id, ScheduledPost.status == status)
-            .order_by(ScheduledPost.scheduled_at.asc())
-        ).scalars().all()
+            .where(User.admin_id == admin_id)
+        )
+        if status is not None:
+            stmt = stmt.where(ScheduledPost.status == status)
+        rows = db.execute(stmt.order_by(ScheduledPost.scheduled_at.asc())).scalars().all()
 
         result = []
         for post in rows:

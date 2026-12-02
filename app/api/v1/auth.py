@@ -104,6 +104,7 @@ def register(req: RegisterRequest):
         hashed,
         admin_id=admin_id,
         role=req.role,
+        timezone=req.timezone or "UTC",
     )
 
     token = create_access_token(

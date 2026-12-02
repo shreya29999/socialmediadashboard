@@ -66,3 +66,4 @@ def test_generate_and_store_uses_repository_layer(monkeypatch):
     assert result["caption"] == "Test caption"
     assert result["status"] == "draft"
     assert result["scheduled_at"] is None
+    assert result["image_url"] == "https://example.com/image.png"

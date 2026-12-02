@@ -48,6 +48,8 @@ from app.services.email import (
 from app.core.utils import (
     generate_confirmation_token,
     hash_token,
+    schedule_datetime_from_utc,
+    schedule_datetime_to_utc_naive,
     calculate_single_next_date,
     check_and_refresh_token,
 )
@@ -1076,18 +1078,29 @@ def _generate_next_occurrence(post: dict):
         if template["status"] != "active":
             logger.info("Template %s is %s, skipping", template["id"], template["status"])
             return
-        next_date = calculate_single_next_date(
+        timezone_name = template.get("timezone") or "UTC"
+        last_date_local = schedule_datetime_from_utc(
+            post["scheduled_at"],
+            timezone_name,
+        )
+        end_date_local = (
+            schedule_datetime_from_utc(template["end_date"], timezone_name)
+            if template.get("end_date")
+            else None
+        )
+        next_date_local = calculate_single_next_date(
             recurrence_type=template["recurrence_type"],
-            last_date=post["scheduled_at"],
+            last_date=last_date_local,
             interval_days=template["interval_days"],
-            end_date=template["end_date"],
+            end_date=end_date_local,
             max_occurrences=template["max_occurrences"],
             occurrence_count=template["occurrence_count"],
         )
-        if not next_date:
+        if not next_date_local:
             logger.info("Template %s has completed all occurrences", template["id"])
             mark_template_completed(template["id"])
             return
+        next_date = schedule_datetime_to_utc_naive(next_date_local)
         new_post = create_scheduled_post(template["id"], next_date)
         increment_occurrence_count(template["id"])
         send_confirmation_task.delay()

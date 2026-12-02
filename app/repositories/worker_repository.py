@@ -91,7 +91,7 @@ def get_posts_due_for_confirmation():
 
 def get_expired_awaiting_posts():
     with SessionLocal() as db:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
 
         # Post expires 30 minutes after its scheduled time
         expiration_time = now - timedelta(minutes=30)
@@ -134,7 +134,7 @@ def get_posts_ready_to_publish():
     have been explicitly approved.
     """
     with SessionLocal() as db:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
 
         stmt = (
             select(ScheduledPost, PostTemplate)

@@ -53,18 +53,41 @@ def test_explicit_draft_submission_schedules_hr_approval(monkeypatch):
     from app.api.v1 import posts
     from app.schemas.posts import SubmitPostRequest
 
-    scheduled_at = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+    scheduled_at = datetime(2026, 12, 5, 18, 0)
     calls = {}
 
     monkeypatch.setattr(
         posts,
         "get_post_by_id",
-        lambda post_id: {"id": post_id, "user_id": 7, "status": "draft"},
+        lambda post_id: {
+            "id": post_id,
+            "template_id": 9,
+            "user_id": 7,
+            "status": "draft",
+        },
+    )
+    monkeypatch.setattr(
+        posts,
+        "get_template_by_id",
+        lambda template_id: {"id": template_id, "timezone": "UTC"},
+    )
+    monkeypatch.setattr(
+        posts,
+        "get_user_by_id",
+        lambda user_id: {"id": user_id, "timezone": "Asia/Kolkata"},
     )
     monkeypatch.setattr(
         posts,
         "update_post",
         lambda post_id, **kwargs: calls.update(post_id=post_id, **kwargs),
+    )
+    monkeypatch.setattr(
+        posts,
+        "update_post_template",
+        lambda template_id, **kwargs: calls.update(
+            template_id=template_id,
+            template=kwargs,
+        ),
     )
     monkeypatch.setattr(
         posts.send_confirmation_task,
@@ -79,6 +102,7 @@ def test_explicit_draft_submission_schedules_hr_approval(monkeypatch):
     )
 
     assert calls["status"] == "scheduled"
-    assert calls["scheduled_at"] == scheduled_at
+    assert calls["scheduled_at"] == datetime(2026, 12, 5, 12, 30)
+    assert calls["template"] == {"timezone": "Asia/Kolkata"}
     assert calls["confirmation_queued"] is True
     assert response["status"] == "scheduled"

@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 from croniter import croniter
@@ -58,6 +59,44 @@ def hash_password(plain_password: str) -> str:
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     pw_bytes = plain_password.encode("utf-8")[:72]
     return pwd_context.verify(pw_bytes.decode("utf-8", errors="ignore"), hashed_password)
+
+
+def parse_schedule_datetime(
+    value: datetime | str,
+    timezone_name: str = "UTC",
+) -> datetime:
+    try:
+        schedule_timezone = ZoneInfo(timezone_name)
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError(f"Unknown timezone: {timezone_name}") from exc
+
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+    if value.tzinfo is None:
+        return value.replace(tzinfo=schedule_timezone)
+
+    return value.astimezone(schedule_timezone)
+
+
+def schedule_datetime_to_utc_naive(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        raise ValueError("Scheduled datetime must include a timezone")
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def schedule_datetime_from_utc(
+    value: datetime,
+    timezone_name: str,
+) -> datetime:
+    try:
+        schedule_timezone = ZoneInfo(timezone_name)
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError(f"Unknown timezone: {timezone_name}") from exc
+
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(schedule_timezone)
 
 
 def calculate_next_dates(

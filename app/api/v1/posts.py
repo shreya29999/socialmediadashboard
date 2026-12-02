@@ -11,13 +11,15 @@ from app.api.dependencies import (
     get_actor_user,
     get_current_user,
 )
-from app.core.config import BASE_URL, STATUS_LIST
+from app.core.config import BASE_URL
 from app.core.logging import logger
 from app.core.utils import (
     calculate_next_dates as calc_dates,
     generate_confirmation_token,
     generate_post_preview,
     hash_token,
+    parse_schedule_datetime,
+    schedule_datetime_to_utc_naive,
 )
 from app.repositories.approval_repository import create_approval_stage
 from app.repositories.notification_repository import create_notification
@@ -187,15 +189,27 @@ def create_post(
     # ---------------------------------------------------------
     # 4. Parse dates
     # ---------------------------------------------------------
-    start = datetime.fromisoformat(
-        req.start_date.replace("Z", "+00:00")
-    )
-
-    end = (
-        datetime.fromisoformat(
-            req.end_date.replace("Z", "+00:00")
+    schedule_timezone = req.timezone
+    if not schedule_timezone:
+        owner = get_user_by_id(user_id)
+        schedule_timezone = (owner or {}).get("timezone") or "UTC"
+    try:
+        start_local = parse_schedule_datetime(
+            req.start_date,
+            schedule_timezone,
         )
-        if req.end_date
+        end_local = (
+            parse_schedule_datetime(req.end_date, schedule_timezone)
+            if req.end_date
+            else None
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    start = schedule_datetime_to_utc_naive(start_local)
+    end = (
+        schedule_datetime_to_utc_naive(end_local)
+        if end_local is not None
         else None
     )
 
@@ -212,7 +226,7 @@ def create_post(
         start_date=start,
         end_date=end,
         max_occurrences=req.max_occurrences,
-        timezone=req.timezone,
+        timezone=schedule_timezone,
     )
 
     template_id = template["id"]
@@ -222,10 +236,10 @@ def create_post(
     # ---------------------------------------------------------
     dates = calc_dates(
         recurrence_type=req.recurrence_type,
-        start_date=start,
+        start_date=start_local,
         interval_days=req.interval_days,
         count=30,
-        end_date=end,
+        end_date=end_local,
         max_occurrences=req.max_occurrences,
     )
 
@@ -238,7 +252,7 @@ def create_post(
 
         post = create_scheduled_post(
             template_id,
-            scheduled_date,
+            schedule_datetime_to_utc_naive(scheduled_date),
         )
 
         create_post_targets(
@@ -276,24 +290,10 @@ def list_posts(
     current_user: dict = Depends(get_current_user),
 ):
     actor = get_actor_user(current_user)
+    status_filter = "posted" if status == "published" else status
 
     if actor and actor.get("role") == "admin":
-        if status:
-            posts = get_posts_by_status_for_admin(
-                actor["id"],
-                status,
-            )
-        else:
-            posts = []
-
-            for post_status in STATUS_LIST:
-                posts.extend(
-                    get_posts_by_status_for_admin(
-                        actor["id"],
-                        post_status,
-                    )
-                    or []
-                )
+        posts = get_posts_by_status_for_admin(actor["id"], status_filter)
 
         return {
             "posts": posts,
@@ -301,23 +301,7 @@ def list_posts(
         }
 
     user_id = current_user["user_id"]
-
-    if status:
-        posts = get_posts_by_status(
-            user_id,
-            status,
-        )
-    else:
-        posts = []
-
-        for post_status in STATUS_LIST:
-            posts.extend(
-                get_posts_by_status(
-                    user_id,
-                    post_status,
-                )
-                or []
-            )
+    posts = get_posts_by_status(user_id, status_filter)
 
     return {
         "posts": posts,
@@ -512,6 +496,11 @@ def edit_post(
             status_code=400,
             detail="No fields to update",
         )
+    if req.timezone is not None and req.scheduled_at is None:
+        raise HTTPException(
+            status_code=400,
+            detail="timezone can only be updated with scheduled_at",
+        )
 
     template_data = {}
     post_data = {"clear_confirmation": True}
@@ -528,11 +517,27 @@ def edit_post(
         template_data["platforms"] = req.platforms
 
     if req.scheduled_at is not None:
-        new_dt = datetime.fromisoformat(
-            req.scheduled_at.replace("Z", "+00:00")
+        template = get_template_by_id(post["template_id"])
+        owner = (
+            get_user_by_id(current_user["user_id"])
+            if not req.timezone
+            else None
         )
-
-        post_data["scheduled_at"] = new_dt
+        schedule_timezone = (
+            req.timezone
+            or (owner or {}).get("timezone")
+            or (template or {}).get("timezone")
+            or "UTC"
+        )
+        try:
+            new_dt = parse_schedule_datetime(
+                req.scheduled_at,
+                schedule_timezone,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        post_data["scheduled_at"] = schedule_datetime_to_utc_naive(new_dt)
+        template_data["timezone"] = schedule_timezone
 
     update_post(
         post_id,
@@ -606,11 +611,35 @@ def submit_draft_for_approval(
             detail=f"Cannot submit post with status: {post['status']}",
         )
 
+    template = get_template_by_id(post["template_id"])
+    owner = (
+        get_user_by_id(current_user["user_id"])
+        if not req.timezone
+        else None
+    )
+    schedule_timezone = (
+        req.timezone
+        or (owner or {}).get("timezone")
+        or (template or {}).get("timezone")
+        or "UTC"
+    )
+    try:
+        scheduled_at_local = parse_schedule_datetime(
+            req.scheduled_at,
+            schedule_timezone,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     update_post(
         post_id,
-        scheduled_at=req.scheduled_at,
+        scheduled_at=schedule_datetime_to_utc_naive(scheduled_at_local),
         status="scheduled",
         clear_confirmation=True,
+    )
+    update_post_template(
+        post["template_id"],
+        timezone=schedule_timezone,
     )
     send_confirmation_task.delay()
 
@@ -618,7 +647,7 @@ def submit_draft_for_approval(
         "message": f"Post {post_id} submitted for approval",
         "post_id": post_id,
         "status": "scheduled",
-        "scheduled_at": req.scheduled_at.isoformat(),
+        "scheduled_at": scheduled_at_local.isoformat(),
     }
 
 
@@ -851,17 +880,22 @@ def repost(
 
     user_id = current_user["user_id"]
 
-    start = datetime.fromisoformat(
-        req.start_date.replace("Z", "+00:00")
-    )
-
-    end = (
-        datetime.fromisoformat(
-            req.end_date.replace("Z", "+00:00")
+    schedule_timezone = req.timezone
+    owner = get_user_by_id(user_id)
+    if not schedule_timezone:
+        schedule_timezone = (owner or {}).get("timezone") or "UTC"
+    try:
+        start_local = parse_schedule_datetime(
+            req.start_date,
+            schedule_timezone,
         )
-        if req.end_date
-        else None
-    )
+        end_local = (
+            parse_schedule_datetime(req.end_date, schedule_timezone)
+            if req.end_date
+            else None
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     template = create_post_template(
         user_id=user_id,
@@ -870,23 +904,25 @@ def repost(
         platforms=req.platforms,
         recurrence_type=req.recurrence_type,
         interval_days=req.interval_days,
-        start_date=start,
-        end_date=end,
+        start_date=schedule_datetime_to_utc_naive(start_local),
+        end_date=(
+            schedule_datetime_to_utc_naive(end_local)
+            if end_local is not None
+            else None
+        ),
         max_occurrences=req.max_occurrences,
-        timezone=req.timezone,
+        timezone=schedule_timezone,
     )
 
     post = create_scheduled_post(
         template["id"],
-        start,
+        schedule_datetime_to_utc_naive(start_local),
         reposted_from_id=post_id,
     )
 
     new_post_id = post["id"]
 
     create_approval_stage(new_post_id)
-
-    owner = get_user_by_id(user_id)
 
     if not owner:
         raise HTTPException(

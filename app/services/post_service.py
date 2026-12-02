@@ -52,6 +52,7 @@ class PostService:
         image_url = None
 
         if generate_image:
+            logger.info("Generating AI image | user_id=%s", user_id)
             image_url = await generate_media_url(
                 image_prompt=image_prompt,
                 profile=profile,
@@ -59,9 +60,14 @@ class PostService:
 
             if not image_url:
                 logger.warning(
-                    "Image generation failed | user_id=%s",
+                    "AI image generation or upload returned no URL | user_id=%s",
                     user_id,
                 ) 
+        else:
+            logger.info(
+                "AI image generation skipped | generate_image=false | user_id=%s",
+                user_id,
+            )
 
         template_start_date = scheduled_at or datetime.now(timezone.utc)
         template = create_post_template(

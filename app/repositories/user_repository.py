@@ -15,6 +15,7 @@ def create_user(
     invite_code: str | None = None,
     org_name: str | None = None,
     address: str | None = None,
+    timezone: str = "UTC",
 ):
     with SessionLocal() as db:
         user = User(
@@ -23,6 +24,7 @@ def create_user(
             role=role,
             admin_id=admin_id,
             invite_code=invite_code,
+            timezone=timezone,
             org_name=org_name,
             address=address,
         )
@@ -46,6 +48,7 @@ def create_user(
             "role": user.role,
             "admin_id": user.admin_id,
             "invite_code": user.invite_code,
+            "timezone": user.timezone,
             "org_name": user.org_name,
             "address": user.address,
         }
