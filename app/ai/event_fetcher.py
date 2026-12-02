@@ -1786,20 +1786,23 @@ def generate_post_content_from_title(
     platform_rules = {
         "linkedin": (
             "Professional tone. "
-            "Maximum 5 hashtags. "
-            "Keep the caption under 700 characters."
+            "Maximum 10 hashtags. "
+            "Keep the caption under 5,000 characters."
         ),
         "instagram": (
             "Engaging and visual tone. "
             "Use 5-10 relevant hashtags. "
-            "Keep the caption under 400 characters."
+            "Keep the caption under 2,000 characters."
         ),
         "facebook": (
             "Conversational and community-focused tone. "
             "Use 2-3 relevant hashtags. "
-            "Keep the caption under 500 characters."
+            "Keep the caption under 2,000 characters."
         ),
     }
+
+    min_caption_characters = 1001
+    max_caption_characters = 2000
 
     prompt = f"""
  You are a professional social media content writer
@@ -1825,42 +1828,58 @@ def generate_post_content_from_title(
  CRITICAL RULES — FOLLOW EXACTLY. DO NOT DEVIATE.
  ═══════════════════════════════════════════════════════════
 
- 1. STAY STRICTLY ON TOPIC:
-    - Caption and image MUST be directly about the topic.
-    - Do NOT introduce new themes, ideas, or tangents.
-    - Do NOT add elements the user did not mention.
-
- 2. NO HALLUCINATION:
-    - Do NOT invent facts, statistics, dates, names, or events.
-    - Do NOT assume details not present in the topic.
-    - If the topic is simple, keep output simple.
-
- 3. NO CREATIVE LIBERTY:
-    - Do NOT add decorative elements not implied by the topic.
-    - Do NOT add "artistic" flourishes.
-    - Do NOT embellish with extra context.
-
- 4. MINIMALISM:
-    - Say only what is necessary.
-    - Show only what is relevant.
-    - Less is more.
+ 1. KEEP THE CONTENT GROUNDED:
+    - Keep the caption focused on the user-provided topic.
+    - Do not invent statistics, dates, names, results, or brand/product claims.
+    - You may add relevant general context and practical implications to explain
+      the topic; do not present uncertain specifics as facts.
 
  ═══════════════════════════════════════════════════════════
  TASK:
  ═══════════════════════════════════════════════════════════
 
- 1. Create ONE ready-to-publish caption that is DIRECTLY
-    about the topic.
+ 1. Create ONE detailed, ready-to-publish caption based on the topic.
+    - Develop the idea instead of merely repeating or paraphrasing the title.
+    - Explain why it matters and include useful context or a practical takeaway
+      when relevant to the topic and audience.
+    - Write at least 1,001 characters and no more than 2,000 characters,
+      counting spaces, line breaks, emojis, and hashtags.
+    - Aim for 1,200-1,600 characters so the caption stays safely above the
+      minimum without approaching the maximum.
+    - Make every sentence informative and specifically relevant to the title;
+      expand with useful explanation and practical context, never filler.
+    - Usually write 4-6 substantive sentences, adding detail as needed to
+      satisfy the minimum length.
+    - Use a polished, professional voice appropriate for the brand and platform.
+    - Use this adaptive, scannable structure: an attention-grabbing opening
+      line; short explanatory paragraphs; a relevant section heading and
+      concise bullets when there are multiple useful details; a clear call to
+      action; and relevant hashtags on the final line.
+    - Choose headings and bullets that fit the subject. For example, a hiring
+      post may include "What we're looking for"; an educational post may use
+      "Key takeaways". Do not force a heading or list when the topic has no
+      supporting details.
+    - Use 2-4 relevant emojis naturally to add emphasis. Do not put an emoji
+      in every sentence, use decorative emoji chains, or let emojis replace
+      meaningful words.
+    - Use only facts supplied in the topic or profile. Never invent role
+      requirements, qualifications, locations, experience, dates, benefits,
+      contact details, links, statistics, or company claims. Do not create
+      placeholder links or contact information.
+    - Use plain text and line breaks for broad platform compatibility. Preserve
+      supplied URLs exactly; do not fabricate URLs or markdown links.
 
  2. Create ONE image-generation prompt that shows EXACTLY
     what the topic describes — nothing more, nothing less.
 
  CAPTION RULES:
- - Directly about the topic. No tangents.
+ - Be detailed, useful, and directly connected to the topic.
  - Match the brand tone.
  - Match the target audience.
- - Natural and useful.
- - No invented facts.
+ - Use clear, natural language; do not sound generic or repetitive.
+ - Return a clearly structured caption with intentional paragraph breaks,
+   ready to publish.
+ - No unsupported factual claims or invented specifics.
  - One clear call to action if appropriate.
 
  IMAGE PROMPT RULES:
@@ -1874,7 +1893,7 @@ def generate_post_content_from_title(
  - Example: If topic is "Python", show only:
    code on screen, laptop.
  - No text, words, logos, or watermarks in the image.
- - Keep it to ONE sentence max.
+ - Keep it to ONE sentence max and concise.
 
  Return ONLY valid JSON.
 
@@ -1887,19 +1906,50 @@ def generate_post_content_from_title(
  """
 
     try:
-        raw = generate_llm_response(
-            messages=[{"role": "user", "content": prompt}],
-            max_tokens=1200,
-            temperature=0.7,
-            json_mode=True,
-        )
+        response_prompt = prompt
+        for attempt in range(2):
+            raw = generate_llm_response(
+                messages=[{"role": "user", "content": response_prompt}],
+                max_tokens=1200 if attempt == 0 else 1600,
+                temperature=0.7 if attempt == 0 else 0.4,
+                json_mode=True,
+            )
 
-        logger.info("Raw title-based LLM response: %r", raw)
+            logger.info("Raw title-based LLM response: %r", raw)
 
-        result = json.loads(raw)
+            result = json.loads(raw)
+            if not isinstance(result, dict):
+                raise ValueError("LLM response must be a JSON object.")
 
-        caption = result.get("caption", "").strip()
-        image_prompt = result.get("image_prompt", "").strip()
+            caption = (result.get("caption") or "").strip()
+            image_prompt = (result.get("image_prompt") or "").strip()
+            caption_length = len(caption)
+
+            if min_caption_characters <= caption_length <= max_caption_characters:
+                break
+
+            if attempt == 0:
+                response_prompt = f"""
+{prompt}
+
+ PREVIOUS RESPONSE JSON (keep its image_prompt value unchanged):
+ {raw}
+
+ LENGTH CORRECTION:
+ Your previous caption had {caption_length} characters. Rewrite it so the
+ caption contains between {min_caption_characters} and
+ {max_caption_characters} characters, including spaces, line breaks, emojis,
+ and hashtags. Keep it accurate and useful: add relevant explanation and
+ practical context if it is too short, or tighten it if it is too long. Do not
+ add filler or invent facts. Keep the same topic, style, format, and image
+ prompt. Return only the required JSON object.
+"""
+        else:
+            raise ValueError(
+                "LLM caption length was "
+                f"{caption_length}; expected {min_caption_characters}-"
+                f"{max_caption_characters} characters."
+            )
 
         if not caption:
             raise ValueError("LLM returned an empty caption.")

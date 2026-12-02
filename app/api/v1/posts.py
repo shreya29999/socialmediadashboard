@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -284,6 +284,21 @@ def create_post(
     }
 
 
+def _serialize_post_created_at(posts: list[dict]) -> list[dict]:
+    serialized_posts = []
+    for post in posts:
+        created_at = post["created_at"]
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        serialized_posts.append(
+            {
+                **post,
+                "created_at": created_at.isoformat(),
+            }
+        )
+    return serialized_posts
+
+
 @router.get("/posts/")
 def list_posts(
     status: Optional[str] = None,
@@ -293,7 +308,9 @@ def list_posts(
     status_filter = "posted" if status == "published" else status
 
     if actor and actor.get("role") == "admin":
-        posts = get_posts_by_status_for_admin(actor["id"], status_filter)
+        posts = _serialize_post_created_at(
+            get_posts_by_status_for_admin(actor["id"], status_filter)
+        )
 
         return {
             "posts": posts,
@@ -301,7 +318,9 @@ def list_posts(
         }
 
     user_id = current_user["user_id"]
-    posts = get_posts_by_status(user_id, status_filter)
+    posts = _serialize_post_created_at(
+        get_posts_by_status(user_id, status_filter)
+    )
 
     return {
         "posts": posts,

@@ -26,8 +26,8 @@ class Platform(str, Enum):
 
 class CreatePostRequest(BaseModel):
     content_text: str = Field(
-        ...,
-        min_length=1,
+        "",
+        min_length=0,
         max_length=2000,
     )
 
@@ -53,7 +53,7 @@ class CreatePostRequest(BaseModel):
 
     timezone: Optional[str] = None
 class UpdatePostRequest(BaseModel):
-    content_text : Optional[str] = Field(None, min_length=1, max_length=2000)
+    content_text : Optional[str] = Field(None, max_length=2000)
     media_url    : Optional[str] = None
     platforms    : Optional[List[Platform]] = None
     scheduled_at : Optional[str] = None
