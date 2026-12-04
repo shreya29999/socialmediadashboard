@@ -1786,22 +1786,18 @@ def generate_post_content_from_title(
     platform_rules = {
         "linkedin": (
             "Professional tone. "
-            "Maximum 10 hashtags. "
-            "Keep the caption under 5,000 characters."
+            "Maximum 10 hashtags."
         ),
         "instagram": (
             "Engaging and visual tone. "
-            "Use 5-10 relevant hashtags. "
-            "Keep the caption under 2,000 characters."
+            "Use 5-10 relevant hashtags."
         ),
         "facebook": (
             "Conversational and community-focused tone. "
-            "Use 2-3 relevant hashtags. "
-            "Keep the caption under 2,000 characters."
+            "Use 2-3 relevant hashtags."
         ),
     }
-
-    min_caption_characters = 1001
+    min_caption_characters = 1000
     max_caption_characters = 2000
 
     prompt = f"""
@@ -1831,8 +1827,8 @@ def generate_post_content_from_title(
  1. KEEP THE CONTENT GROUNDED:
     - Keep the caption focused on the user-provided topic.
     - Do not invent statistics, dates, names, results, or brand/product claims.
-    - You may add relevant general context and practical implications to explain
-      the topic; do not present uncertain specifics as facts.
+    - Add relevant general context and practical implications where useful,
+      without presenting uncertain specifics as facts.
 
  ═══════════════════════════════════════════════════════════
  TASK:
@@ -1842,32 +1838,30 @@ def generate_post_content_from_title(
     - Develop the idea instead of merely repeating or paraphrasing the title.
     - Explain why it matters and include useful context or a practical takeaway
       when relevant to the topic and audience.
-    - Write at least 1,001 characters and no more than 2,000 characters,
-      counting spaces, line breaks, emojis, and hashtags.
-    - Aim for 1,200-1,600 characters so the caption stays safely above the
-      minimum without approaching the maximum.
+    - Write between {min_caption_characters} and {max_caption_characters}
+      characters in the caption, including spaces, line breaks, emojis, and
+      hashtags. Aim for 1,200-1,600 characters.
+    - Apply this character range on every platform; do not shorten the caption
+      to a stricter platform-specific limit.
     - Make every sentence informative and specifically relevant to the title;
       expand with useful explanation and practical context, never filler.
     - Usually write 4-6 substantive sentences, adding detail as needed to
-      satisfy the minimum length.
-    - Use a polished, professional voice appropriate for the brand and platform.
-    - Use this adaptive, scannable structure: an attention-grabbing opening
-      line; short explanatory paragraphs; a relevant section heading and
-      concise bullets when there are multiple useful details; a clear call to
-      action; and relevant hashtags on the final line.
-    - Choose headings and bullets that fit the subject. For example, a hiring
-      post may include "What we're looking for"; an educational post may use
-      "Key takeaways". Do not force a heading or list when the topic has no
-      supporting details.
-    - Use 2-4 relevant emojis naturally to add emphasis. Do not put an emoji
-      in every sentence, use decorative emoji chains, or let emojis replace
-      meaningful words.
-    - Use only facts supplied in the topic or profile. Never invent role
-      requirements, qualifications, locations, experience, dates, benefits,
-      contact details, links, statistics, or company claims. Do not create
-      placeholder links or contact information.
-    - Use plain text and line breaks for broad platform compatibility. Preserve
-      supplied URLs exactly; do not fabricate URLs or markdown links.
+      satisfy the requested range.
+    - Use a polished, professional voice appropriate for the brand and
+      platform.
+    - Use an adaptive, scannable structure: an attention-grabbing opening;
+      clear explanatory paragraphs; relevant headings and concise bullets
+      when there are multiple useful details; a clear call to action; and
+      relevant hashtags on the final line.
+    - Choose headings and bullets that fit the subject. Do not force them when
+      the topic has no supporting details.
+    - Use 2-4 relevant emojis naturally. Do not put an emoji in every sentence
+      or let emojis replace meaningful words.
+    - Use only facts supplied in the topic or profile. Never invent
+      requirements, qualifications, locations, dates, benefits, contact
+      details, links, statistics, or company claims. Do not create placeholder
+      links or contact information.
+    - Use plain text and line breaks for broad platform compatibility.
 
  2. Create ONE image-generation prompt that shows EXACTLY
     what the topic describes — nothing more, nothing less.
@@ -1910,7 +1904,7 @@ def generate_post_content_from_title(
         for attempt in range(2):
             raw = generate_llm_response(
                 messages=[{"role": "user", "content": response_prompt}],
-                max_tokens=1200 if attempt == 0 else 1600,
+                max_tokens=4096,
                 temperature=0.7 if attempt == 0 else 0.4,
                 json_mode=True,
             )
@@ -1939,16 +1933,15 @@ def generate_post_content_from_title(
  Your previous caption had {caption_length} characters. Rewrite it so the
  caption contains between {min_caption_characters} and
  {max_caption_characters} characters, including spaces, line breaks, emojis,
- and hashtags. Keep it accurate and useful: add relevant explanation and
- practical context if it is too short, or tighten it if it is too long. Do not
- add filler or invent facts. Keep the same topic, style, format, and image
- prompt. Return only the required JSON object.
+ and hashtags. Aim for 1,200-1,600 characters. If it is too short, add relevant
+ explanation and useful context; if it is too long, tighten it without losing
+ useful details. Do not add filler or invent facts. Keep the requested topic,
+ platform tone, and image_prompt unchanged. Return only the required JSON.
 """
         else:
             raise ValueError(
-                "LLM caption length was "
-                f"{caption_length}; expected {min_caption_characters}-"
-                f"{max_caption_characters} characters."
+                f"LLM caption had {caption_length} characters; expected "
+                f"{min_caption_characters}-{max_caption_characters}."
             )
 
         if not caption:

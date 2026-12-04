@@ -1,8 +1,9 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.types import TypeDecorator
 from app.db.base import Base
 from sqlalchemy import (
     Boolean,
@@ -16,6 +17,27 @@ from sqlalchemy import (
 )
 
 
+class UTCDateTime(TypeDecorator):
+    impl = DateTime
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None or value.tzinfo is None or value.utcoffset() is None:
+            return value
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None or value.utcoffset() is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -26,8 +48,8 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(20), default="user")
     admin_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     invite_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
     org_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     address: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
@@ -84,7 +106,7 @@ class SocialAccount(Base):
     )
 
     token_expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime,
+        UTCDateTime(),
         nullable=True,
     )
 
@@ -104,8 +126,8 @@ class SocialAccount(Base):
     )
 
     created_at: Mapped[datetime] = mapped_column(
-        DateTime,
-        default=datetime.utcnow,
+        UTCDateTime(),
+        default=utc_now,
     )
 
 
@@ -147,14 +169,14 @@ class Brand(Base):
     )
 
     created_at: Mapped[datetime] = mapped_column(
-        DateTime,
-        default=datetime.utcnow,
+        UTCDateTime(),
+        default=utc_now,
     )
 
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime,
-        default=datetime.utcnow,
-        onupdate=datetime.utcnow,
+        UTCDateTime(),
+        default=utc_now,
+        onupdate=utc_now,
     )
 
     memberships = relationship(
@@ -196,8 +218,8 @@ class UserBrand(Base):
     )
 
     created_at: Mapped[datetime] = mapped_column(
-        DateTime,
-        default=datetime.utcnow,
+        UTCDateTime(),
+        default=utc_now,
     )
 
     user = relationship(
@@ -229,13 +251,13 @@ class PostTemplate(Base):
     platforms: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False)
     recurrence_type: Mapped[str] = mapped_column(String(50), default="ONE_TIME")
     interval_days: Mapped[int] = mapped_column(Integer, default=1)
-    start_date: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-    end_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    start_date: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    end_date: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     max_occurrences: Mapped[int | None] = mapped_column(Integer, nullable=True)
     occurrence_count: Mapped[int] = mapped_column(Integer, default=0)
     timezone: Mapped[str] = mapped_column(String(100), default="UTC")
     status: Mapped[str] = mapped_column(String(50), default="active")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 
 class ScheduledPost(Base):
@@ -243,20 +265,21 @@ class ScheduledPost(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     template_id: Mapped[int] = mapped_column(ForeignKey("post_templates.id", ondelete="CASCADE"), nullable=False)
-    scheduled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    confirmation_sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    scheduled_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    confirmation_sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    admin_requested_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     confirmation_token: Mapped[str | None] = mapped_column(Text, nullable=True)
     superadmin_token: Mapped[str | None] = mapped_column(Text, nullable=True)
     token_used: Mapped[bool] = mapped_column(Boolean, default=False)
     superadmin_token_used: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(50), default="scheduled")
-    approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     ai_generated: Mapped[bool] = mapped_column(Boolean, default=False)
     trigger_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
     trigger_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     reposted_from_id: Mapped[int | None] = mapped_column(ForeignKey("scheduled_posts.id", ondelete="SET NULL"), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 
 class PostTarget(Base):
@@ -271,7 +294,7 @@ class PostTarget(Base):
     platform: Mapped[str] = mapped_column(String(50), nullable=False)
     status: Mapped[str] = mapped_column(String(50), default="pending")
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
-    posted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    posted_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
 
 class UserProfile(Base):
@@ -364,11 +387,11 @@ class UserProfile(Base):
     language: Mapped[str | None] = mapped_column(String(20), nullable=True)
     posts_per_week: Mapped[int] = mapped_column(Integer, default=3)
 
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime,
-        default=datetime.utcnow,
-        onupdate=datetime.utcnow,
+        UTCDateTime(),
+        default=utc_now,
+        onupdate=utc_now,
     )
 
 
@@ -381,7 +404,7 @@ class EventsCache(Base):
     event_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     event_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
     raw_data: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
-    fetched_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    fetched_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 
 class TrendsCache(Base):
@@ -393,7 +416,7 @@ class TrendsCache(Base):
     topic: Mapped[str | None] = mapped_column(Text, nullable=True)
     score: Mapped[float | None] = mapped_column(nullable=True)
     raw_data: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
-    fetched_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    fetched_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 
 class RagChatHistory(Base):
@@ -403,7 +426,7 @@ class RagChatHistory(Base):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
     role: Mapped[str] = mapped_column(String(10), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 
 class PostApprovalStage(Base):
@@ -412,15 +435,15 @@ class PostApprovalStage(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     scheduled_post_id: Mapped[int] = mapped_column(ForeignKey("scheduled_posts.id", ondelete="CASCADE"), unique=True, nullable=False)
     hr_status: Mapped[str] = mapped_column(String(20), default="pending")
-    hr_approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    hr_approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     hr_rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     superadmin_status: Mapped[str] = mapped_column(String(20), default="pending")
-    superadmin_approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    superadmin_approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     superadmin_rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     admin_status: Mapped[str] = mapped_column(String(20), default="pending")
-    admin_approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    admin_approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     admin_rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
 
 
 class Notification(Base):
@@ -434,4 +457,4 @@ class Notification(Base):
     link: Mapped[str | None] = mapped_column(Text, nullable=True)
     post_id: Mapped[int | None] = mapped_column(ForeignKey("scheduled_posts.id", ondelete="SET NULL"), nullable=True)
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)

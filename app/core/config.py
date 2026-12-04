@@ -43,6 +43,10 @@ CLOUDINARY_API_SECRET = os.getenv("CLOUDINARY_API_SECRET")
 # APPLICATION URL
 
 BASE_URL = os.getenv("BASE_URL")
+FRONTEND_URL = os.getenv(
+    "FRONTEND_URL",
+    "http://localhost:5173",
+).rstrip("/")
 
 # DATABASE CONFIGURATION
 
@@ -65,6 +69,10 @@ REDIS_CONNECT_TIMEOUT = float(
 
 REDIS_SOCKET_TIMEOUT = float(
     os.getenv("REDIS_SOCKET_TIMEOUT", "5")
+)
+
+APPROVAL_GRACE_MINUTES = int(
+    os.getenv("APPROVAL_GRACE_MINUTES", "30")
 )
 
 # STATUS LIST

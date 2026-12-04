@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 
@@ -52,7 +52,9 @@ def update_hr_approval(post_id: int, status: str, reason: str | None = None):
         if not stage:
             return None
         stage.hr_status = status
-        stage.hr_approved_at = datetime.utcnow() if status == "approved" else None
+        stage.hr_approved_at = (
+            datetime.now(timezone.utc) if status == "approved" else None
+        )
         stage.hr_rejection_reason = reason
         db.commit()
         return {"id": stage.id, "scheduled_post_id": stage.scheduled_post_id, "hr_status": stage.hr_status}
@@ -66,7 +68,9 @@ def update_admin_approval(post_id: int, status: str, reason: str | None = None):
         if not stage:
             return None
         stage.admin_status = status
-        stage.admin_approved_at = datetime.utcnow() if status == "approved" else None
+        stage.admin_approved_at = (
+            datetime.now(timezone.utc) if status == "approved" else None
+        )
         stage.admin_rejection_reason = reason
         db.commit()
         return {"id": stage.id, "scheduled_post_id": stage.scheduled_post_id, "admin_status": stage.admin_status}
@@ -115,11 +119,11 @@ def admin_final_approve(post_id: int):
         ).scalar_one_or_none()
         if stage:
             stage.admin_status = "approved"
-            stage.admin_approved_at = datetime.utcnow()
+            stage.admin_approved_at = datetime.now(timezone.utc)
         post = db.get(ScheduledPost, post_id)
         if post:
             post.status = "approved"
-            post.approved_at = datetime.utcnow()
+            post.approved_at = datetime.now(timezone.utc)
         db.commit()
         return {"id": post_id, "status": "approved"}
 

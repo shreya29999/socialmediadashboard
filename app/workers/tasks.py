@@ -4,6 +4,7 @@ import os
 import asyncio
 from datetime import datetime, timezone
 import time
+import redis
 from app.services.post_service import PostService
 from app.ai.event_fetcher import run_recommendation_pipeline_sync
 from app.repositories.worker_repository import (
@@ -27,6 +28,8 @@ from app.repositories.worker_repository import (
     save_admin_token,
     get_approval_stage,
     get_posts_ready_to_publish,
+    claim_post_for_publish,
+    fail_post_if_posting,
 )
 from app.repositories.social_account_repository import get_social_account
 from app.repositories.notification_repository import create_notification
@@ -48,14 +51,95 @@ from app.services.email import (
 from app.core.utils import (
     generate_confirmation_token,
     hash_token,
+    build_schedule_label,
+    format_schedule_for_email,
     schedule_datetime_from_utc,
     schedule_datetime_to_utc_naive,
     calculate_single_next_date,
     check_and_refresh_token,
 )
+from app.infrastructure.redis import get_redis_client
 from app.core.logging import logger
+from app.core.config import FRONTEND_URL
 
 BASE_URL = os.getenv("BASE_URL")
+POSTING_STARTED_KEY = "social-dashboard:posting-started"
+POSTING_STUCK_TIMEOUT_SECONDS = 15 * 60
+posting_tracker = get_redis_client()
+
+
+def _record_posting_start(post_id: int) -> None:
+    try:
+        posting_tracker.zadd(
+            POSTING_STARTED_KEY,
+            {str(post_id): time.time()},
+        )
+    except redis.RedisError:
+        logger.exception("Could not track publishing start for post %s", post_id)
+
+
+def _clear_posting_start(post_id: int) -> None:
+    try:
+        posting_tracker.zrem(POSTING_STARTED_KEY, str(post_id))
+    except redis.RedisError:
+        logger.exception("Could not clear publishing tracker for post %s", post_id)
+
+
+def _cleanup_stuck_postings() -> None:
+    cutoff = time.time() - POSTING_STUCK_TIMEOUT_SECONDS
+    try:
+        stuck_post_ids = posting_tracker.zrangebyscore(
+            POSTING_STARTED_KEY,
+            "-inf",
+            cutoff,
+        )
+    except redis.RedisError:
+        logger.exception("Could not check for stuck publishing tasks")
+        return
+
+    for raw_post_id in stuck_post_ids:
+        try:
+            post_id = int(raw_post_id)
+        except (TypeError, ValueError):
+            logger.error("Invalid post ID in publishing tracker: %r", raw_post_id)
+            try:
+                posting_tracker.zrem(POSTING_STARTED_KEY, raw_post_id)
+            except redis.RedisError:
+                logger.exception("Could not clear invalid publishing tracker entry")
+            continue
+
+        try:
+            if fail_post_if_posting(post_id):
+                logger.warning(
+                    "Post %s was marked failed after remaining in posting "
+                    "status for more than 15 minutes",
+                    post_id,
+                )
+                post = get_post_by_id(post_id)
+                if post:
+                    owner = get_user_by_id(post["user_id"])
+                    if owner:
+                        reason = (
+                            "Publishing remained in progress for more than "
+                            "15 minutes. Please retry from the dashboard."
+                        )
+                        send_failure_email(
+                            to_email=owner["email"],
+                            post_content=post["content_text"],
+                            failed_platforms=post["platforms"] or [],
+                            error=reason,
+                        )
+                        create_notification(
+                            user_id=post["user_id"],
+                            type="post_failed",
+                            title="Post publishing timed out",
+                            message=reason,
+                            link=f"/posts/{post_id}",
+                            post_id=post_id,
+                        )
+            _clear_posting_start(post_id)
+        except Exception:
+            logger.exception("Failed to clean up stuck post %s", post_id)
 
 
 @worker_process_init.connect
@@ -140,7 +224,10 @@ def send_confirmation_task():
             approval_started = True
             approve_url = f"{BASE_URL}/approvals/{post['id']}/hr-approve?token={raw_token}"
             reject_url = f"{BASE_URL}/approvals/{post['id']}/hr-reject?token={raw_token}"
-            scheduled_at = post["scheduled_at"].strftime("%B %d, %Y at %I:%M %p UTC")
+            scheduled_at = format_schedule_for_email(
+                post["scheduled_at"],
+                post.get("timezone") or (owner or {}).get("timezone") or "UTC",
+            )
             confirmation_email_sent = send_confirmation_email(
                 to_email=owner["email"],
                 post_content=post["content_text"],
@@ -148,7 +235,7 @@ def send_confirmation_task():
                 scheduled_at=scheduled_at,
                 approve_url=approve_url,
                 reject_url=reject_url,
-                post_url=f"{BASE_URL}/posts/{post['id']}",
+                post_url=f"{FRONTEND_URL}/posts/{post['id']}/edit",
             )
             if not confirmation_email_sent:
                 update_post_status(post["id"], "scheduled")
@@ -160,16 +247,29 @@ def send_confirmation_task():
             if owner.get("admin_id"):
                 admin = get_user_by_id(owner["admin_id"])
                 if admin:
+                    admin_scheduled_at = build_schedule_label(
+                        post["scheduled_at"],
+                        post.get("timezone"),
+                        (owner or {}).get("timezone"),
+                        admin.get("timezone"),
+                    )
+                    logger.info(
+                        "Sending admin review mail | post_id=%s | timezone=%s | admin_timezone=%s | label=%s",
+                        post["id"],
+                        post.get("timezone") or owner.get("timezone") or "UTC",
+                        admin.get("timezone") or "UTC",
+                        admin_scheduled_at,
+                    )
                     send_admin_approval_email(
                         to_email=admin["email"],
                         post_content=post["content_text"],
                         platforms=post["platforms"],
-                        scheduled_at=scheduled_at,
+                        scheduled_at=admin_scheduled_at,
                         approve_url="",
                         reject_url="",
                         hr_status="pending",
                         user_email=owner["email"],
-                        post_url=f"{BASE_URL}/admin/pending",
+                        post_url=f"{FRONTEND_URL}/admin/pending",
                         decision_ready=False,
                     )
                     create_notification(
@@ -198,32 +298,58 @@ def send_confirmation_task():
             logger.exception("Failed to send confirmation for post %s", post["id"])
 
 
-def _escalate_to_admin(post_id: int, hr_status: str, hr_reason: str = None):
+def escalate_to_admin(post_id: int, hr_status: str, hr_reason: str = None):
     try:
         post = get_post_by_id(post_id)
+        if not post:
+            raise RuntimeError(f"Post {post_id} not found after HR decision")
         user = get_user_by_id(post["user_id"])
+        if not user:
+            raise RuntimeError(f"User for post {post_id} not found after HR decision")
+
         if not user.get("admin_id"):
             if hr_status == "approved":
-                approve_post(post_id)
-                publish_post_task.delay(post_id)
-                logger.info("Post %s approved (no admin on account) — queued for publishing", post_id)
+                if not approve_post(post_id):
+                    raise RuntimeError(f"Could not approve post {post_id}")
+                logger.info(
+                    "Post %s approved without an assigned admin; waiting for scheduled publishing",
+                    post_id,
+                )
             else:
-                reject_post(post_id, hr_reason)
+                if not reject_post(post_id, hr_reason):
+                    raise RuntimeError(f"Could not reject post {post_id}")
                 logger.info("Post %s rejected (no admin on account) — cancelled", post_id)
             return
+
         admin = get_user_by_id(user["admin_id"])
         if not admin:
-            logger.error("Admin %s not found — cannot escalate post %s", user["admin_id"], post_id)
-            return
+            raise RuntimeError(
+                f"Admin {user['admin_id']} not found after HR decision for post {post_id}"
+            )
+
         raw_token = generate_confirmation_token()
         hashed = hash_token(raw_token)
-        save_admin_token(post_id, hashed)
+        if not save_admin_token(post_id, hashed):
+            raise RuntimeError(f"Could not save admin approval token for post {post_id}")
+
         update_post_status(post_id, "awaiting_admin_approval")
-        scheduled_at = post["scheduled_at"].strftime("%B %d, %Y at %I:%M %p UTC")
+        scheduled_at = build_schedule_label(
+            post["scheduled_at"],
+            post.get("timezone"),
+            user.get("timezone"),
+            admin.get("timezone"),
+        )
+        logger.info(
+            "Sending admin approval mail | post_id=%s | timezone=%s | admin_timezone=%s | label=%s",
+            post_id,
+            post.get("timezone") or user.get("timezone") or "UTC",
+            admin.get("timezone") or "UTC",
+            scheduled_at,
+        )
         approve_url = f"{BASE_URL}/approvals/{post_id}/admin-approve?token={raw_token}"
         reject_url = f"{BASE_URL}/approvals/{post_id}/admin-reject?token={raw_token}"
 
-        send_admin_approval_email(
+        email_sent = send_admin_approval_email(
             to_email=admin["email"],
             post_content=post["content_text"],
             platforms=post["platforms"],
@@ -234,8 +360,11 @@ def _escalate_to_admin(post_id: int, hr_status: str, hr_reason: str = None):
             hr_reason=hr_reason,
             user_email=user["email"],
             brand_name="",
-            post_url=f"{BASE_URL}/posts/{post_id}",
+            post_url=f"{FRONTEND_URL}/posts/{post_id}",
         )
+        if not email_sent:
+            raise RuntimeError(f"Admin approval email delivery failed for post {post_id}")
+
         create_notification(
             user_id=admin["id"],
             type="admin_approval_requested",
@@ -264,12 +393,18 @@ def _escalate_to_admin(post_id: int, hr_status: str, hr_reason: str = None):
         )
         logger.info("Post %s escalated to admin %s (HR: %s)", post_id, admin["id"], hr_status)
     except Exception:
-        logger.exception("Failed to escalate post %s to admin", post_id)
+        logger.exception(
+            "Failed to process post %s after HR %s decision",
+            post_id,
+            hr_status,
+        )
+        raise
 
 
 @celery_app.task(name="tasks.expiry_checker_task")
 def expiry_checker_task():
     logger.info("Checking for expired posts")
+    _cleanup_stuck_postings()
     posts = get_expired_awaiting_posts()
     if not posts:
         logger.info("No expired posts found")
@@ -280,9 +415,13 @@ def expiry_checker_task():
             update_post_status(post_id, "expired")
             full_post = get_post_by_id(post_id)
             user = get_user_by_id(full_post["user_id"])
-            scheduled_at = (
+            scheduled_at_value = (
                 post.scheduled_at if hasattr(post, "scheduled_at") else post["scheduled_at"]
-            ).strftime("%B %d, %Y at %I:%M %p UTC")
+            )
+            scheduled_at = format_schedule_for_email(
+                scheduled_at_value,
+                full_post.get("timezone") or user.get("timezone") or "UTC",
+            )
             send_expired_email(
                 to_email=user["email"],
                 post_content=full_post["content_text"],
@@ -309,9 +448,12 @@ def publish_due_posts_task():
         return
     for post in posts:
         try:
-            if post["status"] == "scheduled":
-                approve_post(post["id"])
-            publish_post_task.delay(post["id"])
+            post_id = post["id"]
+            if not claim_post_for_publish(post_id):
+                logger.info("Post %s was already claimed for publishing", post_id)
+                continue
+            _record_posting_start(post_id)
+            publish_post_task.delay(post_id)
             logger.info("Post %s queued for publishing (scheduled_at reached)", post["id"])
         except Exception:
             logger.exception("Failed to queue due post %s", post["id"])
@@ -326,6 +468,7 @@ def publish_due_posts_task():
 def publish_post_task(self, post_id: int):
     logger.info("Publishing post %s...", post_id)
 
+    _record_posting_start(post_id)
     try:
         post = get_post_by_id(post_id)
 
@@ -557,6 +700,8 @@ def publish_post_task(self, post_id: int):
         logger.exception("publish_post_task failed for post %s", post_id)
         update_post_status(post_id, "failed")
         raise self.retry(exc=e)
+    finally:
+        _clear_posting_start(post_id)
 
 
 # ---------------------------------------------------------------------------

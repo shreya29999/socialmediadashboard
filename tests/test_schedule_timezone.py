@@ -39,6 +39,21 @@ def test_offset_timestamp_keeps_same_instant():
     )
 
 
+def test_z_timestamp_keeps_utc_instant():
+    utc_time = parse_schedule_datetime(
+        "2026-12-01T12:30:00.000Z",
+        "Asia/Kolkata",
+    )
+
+    assert schedule_datetime_to_utc_naive(utc_time) == datetime(
+        2026,
+        12,
+        1,
+        12,
+        30,
+    )
+
+
 def test_utc_schedule_round_trips_to_template_timezone():
     utc_time = datetime(2026, 12, 1, 12, 30)
 

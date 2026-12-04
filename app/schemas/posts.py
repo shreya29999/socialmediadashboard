@@ -13,23 +13,8 @@ class Platform(str, Enum):
     facebook  = "facebook"
     instagram = "instagram"
     linkedin  = "linkedin"
-# class CreatePostRequest(BaseModel):
-#     content_text    : str = Field(..., min_length=1, max_length=2000)
-#     media_url       : Optional[str] = None
-#     platforms       : List[Platform]
-#     recurrence_type : RecurrenceType = RecurrenceType.ONE_TIME
-#     interval_days   : Optional[int] = 1
-#     start_date      : str
-#     end_date        : Optional[str] = None
-#     max_occurrences : Optional[int] = None
-#     timezone        : Optional[str] = "UTC"
-
 class CreatePostRequest(BaseModel):
-    content_text: str = Field(
-        "",
-        min_length=0,
-        max_length=2000,
-    )
+    content_text: str = Field("", min_length=0, max_length=2000)
 
     media_url: Optional[str] = None
 

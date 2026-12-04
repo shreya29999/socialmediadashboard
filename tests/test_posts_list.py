@@ -151,5 +151,5 @@ def test_posts_list_returns_persisted_creation_timestamp(
     )
 
     assert response["posts"][0]["created_at"] == "2026-11-30T09:15:00+00:00"
-    assert response["posts"][0]["scheduled_at"] == datetime(2026, 12, 15, 10, 0, 0)
+    assert response["posts"][0]["scheduled_at"] == "2026-12-15T10:00:00+00:00"
     assert response["posts"][0]["user_id"] == expected_user_id

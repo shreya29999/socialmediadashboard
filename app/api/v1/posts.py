@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,15 +11,18 @@ from app.api.dependencies import (
     get_actor_user,
     get_current_user,
 )
-from app.core.config import BASE_URL
+from app.core.config import BASE_URL, FRONTEND_URL
 from app.core.logging import logger
 from app.core.utils import (
     calculate_next_dates as calc_dates,
+    build_schedule_label,
     generate_confirmation_token,
     generate_post_preview,
     hash_token,
     parse_schedule_datetime,
     schedule_datetime_to_utc_naive,
+    format_schedule_for_email,
+    utc_datetime_to_isoformat,
 )
 from app.repositories.approval_repository import create_approval_stage
 from app.repositories.notification_repository import create_notification
@@ -64,6 +67,18 @@ from app.workers.celery_app import celery_app
 router = APIRouter(
     tags=["Posts"],
 )
+
+
+def _ensure_manual_publish_allowed(post: dict):
+    owner = get_user_by_id(post["user_id"])
+    if owner and owner.get("admin_id"):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Posts assigned to an admin must complete approval and publish "
+                "at their scheduled time."
+            ),
+        )
 
 
 # @router.post("/posts/")
@@ -263,7 +278,7 @@ def create_post(
         created_posts.append(
             {
                 "post_id": post["id"],
-                "scheduled_at": scheduled_date.isoformat(),
+                "scheduled_at": utc_datetime_to_isoformat(scheduled_date),
             }
         )
 
@@ -284,18 +299,15 @@ def create_post(
     }
 
 
-def _serialize_post_created_at(posts: list[dict]) -> list[dict]:
+def _serialize_post_timestamps(posts: list[dict]) -> list[dict]:
     serialized_posts = []
     for post in posts:
-        created_at = post["created_at"]
-        if created_at.tzinfo is None:
-            created_at = created_at.replace(tzinfo=timezone.utc)
-        serialized_posts.append(
-            {
-                **post,
-                "created_at": created_at.isoformat(),
-            }
-        )
+        serialized = dict(post)
+        for field in ("scheduled_at", "created_at", "approved_at"):
+            value = serialized.get(field)
+            if isinstance(value, datetime):
+                serialized[field] = utc_datetime_to_isoformat(value)
+        serialized_posts.append(serialized)
     return serialized_posts
 
 
@@ -308,7 +320,7 @@ def list_posts(
     status_filter = "posted" if status == "published" else status
 
     if actor and actor.get("role") == "admin":
-        posts = _serialize_post_created_at(
+        posts = _serialize_post_timestamps(
             get_posts_by_status_for_admin(actor["id"], status_filter)
         )
 
@@ -318,7 +330,7 @@ def list_posts(
         }
 
     user_id = current_user["user_id"]
-    posts = _serialize_post_created_at(
+    posts = _serialize_post_timestamps(
         get_posts_by_status(user_id, status_filter)
     )
 
@@ -350,8 +362,8 @@ def get_upcoming_posts(
     for post in posts or []:
         scheduled_at = post.get("scheduled_at")
 
-        if hasattr(scheduled_at, "isoformat"):
-            scheduled_at = scheduled_at.isoformat()
+        if isinstance(scheduled_at, datetime):
+            scheduled_at = utc_datetime_to_isoformat(scheduled_at)
 
         content = post.get("content_text") or ""
 
@@ -457,7 +469,9 @@ def get_post(
             detail="Not your post",
         )
 
-    return post
+    response_post = dict(post)
+    response_post.pop("timezone", None)
+    return _serialize_post_timestamps([response_post])[0]
 
 
 @router.put("/posts/{post_id}")
@@ -666,7 +680,7 @@ def submit_draft_for_approval(
         "message": f"Post {post_id} submitted for approval",
         "post_id": post_id,
         "status": "scheduled",
-        "scheduled_at": scheduled_at_local.isoformat(),
+        "scheduled_at": utc_datetime_to_isoformat(scheduled_at_local),
     }
 
 
@@ -698,6 +712,17 @@ def publish_now(
             ),
         )
 
+    _ensure_manual_publish_allowed(post)
+
+    if post["status"] in (
+        "awaiting_hr_approval",
+        "awaiting_admin_approval",
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Post must complete its approval workflow before publishing.",
+        )
+
     if post["status"] == "posted":
         raise HTTPException(
             status_code=400,
@@ -710,6 +735,7 @@ def publish_now(
             detail="Post is currently being published",
         )
 
+    # Direct publish is not a scheduled-time request, so the lead-time rule does not apply.
     approve_post(post_id)
     publish_post_task.delay(post_id)
 
@@ -783,6 +809,8 @@ def retry_post(
             status_code=400,
             detail="Can only retry failed/expired posts",
         )
+
+    _ensure_manual_publish_allowed(post)
 
     approve_post(post_id)
     publish_post_task.delay(post_id)
@@ -972,8 +1000,9 @@ def repost(
         f"{new_post_id}/hr-reject?token={raw_token}"
     )
 
-    scheduled_str = start.strftime(
-        "%B %d, %Y at %I:%M %p UTC"
+    scheduled_str = format_schedule_for_email(
+        start_local,
+        schedule_timezone or owner.get("timezone") or "UTC",
     )
 
     send_confirmation_email(
@@ -989,16 +1018,29 @@ def repost(
         admin = get_user_by_id(owner["admin_id"])
         if admin:
             from app.services.email import send_admin_approval_email
+            admin_scheduled_str = build_schedule_label(
+                start_local,
+                schedule_timezone,
+                owner.get("timezone"),
+                admin.get("timezone"),
+            )
+            logger.info(
+                "Sending repost admin review mail | post_id=%s | timezone=%s | admin_timezone=%s | label=%s",
+                new_post_id,
+                schedule_timezone or owner.get("timezone") or "UTC",
+                admin.get("timezone") or "UTC",
+                admin_scheduled_str,
+            )
             send_admin_approval_email(
                 to_email=admin["email"],
                 post_content=req.content_text,
                 platforms=req.platforms,
-                scheduled_at=scheduled_str,
+                scheduled_at=admin_scheduled_str,
                 approve_url="",
                 reject_url="",
                 hr_status="pending",
                 user_email=owner["email"],
-                post_url=f"{BASE_URL}/admin/pending",
+                post_url=f"{FRONTEND_URL}/admin/pending",
                 decision_ready=False,
             )
 
@@ -1021,5 +1063,5 @@ def repost(
         ),
         "new_post_id": new_post_id,
         "reposted_from": post_id,
-        "scheduled_at": start.isoformat(),
+        "scheduled_at": utc_datetime_to_isoformat(start_local),
     }

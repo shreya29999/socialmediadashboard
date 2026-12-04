@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 
 from sqlalchemy import delete, select
 
@@ -37,8 +37,12 @@ def get_cached_events(country_code: str):
 
 def has_fresh_events_cache(country_code: str):
     with SessionLocal() as db:
-        today = date.today()
-        start_of_day = datetime.combine(today, datetime.min.time())
+        today = datetime.now(timezone.utc).date()
+        start_of_day = datetime.combine(
+            today,
+            time.min,
+            tzinfo=timezone.utc,
+        )
 
         row = db.execute(
             select(EventsCache.id)
@@ -92,7 +96,7 @@ def has_fresh_trends_cache(
     hours: int,
 ):
     with SessionLocal() as db:
-        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
 
         query = select(TrendsCache.id).where(
             TrendsCache.platform == platform,
@@ -123,7 +127,7 @@ def get_cached_trends(
             )
 
         if hours is not None:
-            cutoff = datetime.utcnow() - timedelta(hours=hours)
+            cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
             query = query.where(
                 TrendsCache.fetched_at >= cutoff
             )

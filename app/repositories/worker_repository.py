@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select, update
 from sqlalchemy.orm import aliased
 
+from app.core.config import APPROVAL_GRACE_MINUTES
 from app.db.models import (
     PostApprovalStage,
     PostTarget,
@@ -39,6 +40,7 @@ def _post_dict(post, template):
         "content_text": template.content_text,
         "media_url": template.media_url,
         "platforms": template.platforms,
+        "timezone": getattr(template, "timezone", None),
     }
 
 
@@ -91,21 +93,80 @@ def get_posts_due_for_confirmation():
 
 def get_expired_awaiting_posts():
     with SessionLocal() as db:
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
-
-        # Post expires 30 minutes after its scheduled time
-        expiration_time = now - timedelta(minutes=30)
-
-        stmt = select(ScheduledPost).where(
-            ScheduledPost.status.in_(
-                ["awaiting_hr_approval", "awaiting_admin_approval"]
-            ),
-            ScheduledPost.scheduled_at <= expiration_time,
+        stmt = (
+            select(ScheduledPost, PostApprovalStage.created_at)
+            .outerjoin(
+                PostApprovalStage,
+                PostApprovalStage.scheduled_post_id == ScheduledPost.id,
+            )
+            .where(
+                ScheduledPost.status.in_(
+                    ["awaiting_hr_approval", "awaiting_admin_approval"]
+                )
+            )
         )
+        rows = db.execute(stmt).all()
+        now = datetime.now(timezone.utc)
+        return [
+            post
+            for post, stage_created_at in rows
+            if is_approval_expired(
+                status=post.status,
+                scheduled_at=post.scheduled_at,
+                confirmation_sent_at=post.confirmation_sent_at,
+                stage_created_at=stage_created_at,
+                admin_requested_at=post.admin_requested_at,
+                now=now,
+                grace_minutes=APPROVAL_GRACE_MINUTES,
+            )
+        ]
 
-        posts = db.execute(stmt).scalars().all()
 
-        return posts
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def is_approval_expired(
+    status: str,
+    scheduled_at: datetime | None,
+    confirmation_sent_at: datetime | None,
+    stage_created_at: datetime | None,
+    admin_requested_at: datetime | None,
+    now: datetime,
+    grace_minutes: int,
+) -> bool:
+    scheduled_at = _as_utc(scheduled_at)
+    if status == "awaiting_hr_approval":
+        start = next(
+            (
+                timestamp
+                for timestamp in (
+                    confirmation_sent_at,
+                    stage_created_at,
+                    scheduled_at,
+                )
+                if timestamp is not None
+            ),
+            None,
+        )
+    elif status == "awaiting_admin_approval":
+        start = admin_requested_at or scheduled_at
+    else:
+        return False
+
+    start = _as_utc(start)
+    if start is None:
+        return False
+
+    window_start = max(scheduled_at, start) if scheduled_at else start
+    now = _as_utc(now)
+    if now is None:
+        return False
+    return now > window_start + timedelta(minutes=grace_minutes)
 
 
 def get_post_by_id(post_id: int):
@@ -134,7 +195,7 @@ def get_posts_ready_to_publish():
     have been explicitly approved.
     """
     with SessionLocal() as db:
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        now = datetime.now(timezone.utc)
 
         stmt = (
             select(ScheduledPost, PostTemplate)
@@ -155,6 +216,34 @@ def get_posts_ready_to_publish():
             _post_dict(post, template)
             for post, template in rows
         ]
+
+
+def claim_post_for_publish(post_id: int) -> bool:
+    with SessionLocal() as db:
+        result = db.execute(
+            update(ScheduledPost)
+            .where(
+                ScheduledPost.id == post_id,
+                ScheduledPost.status == "approved",
+            )
+            .values(status="posting")
+        )
+        db.commit()
+        return result.rowcount == 1
+
+
+def fail_post_if_posting(post_id: int) -> bool:
+    with SessionLocal() as db:
+        result = db.execute(
+            update(ScheduledPost)
+            .where(
+                ScheduledPost.id == post_id,
+                ScheduledPost.status == "posting",
+            )
+            .values(status="failed")
+        )
+        db.commit()
+        return result.rowcount == 1
 
 
 def update_post_status(post_id: int, status: str):
@@ -329,6 +418,7 @@ def save_admin_token(post_id: int, token: str):
 
         post.superadmin_token = token
         post.superadmin_token_used = False
+        post.admin_requested_at = datetime.now(timezone.utc)
 
         db.commit()
         return True

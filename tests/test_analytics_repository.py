@@ -29,6 +29,8 @@ def test_get_posts_for_calendar_returns_records(monkeypatch):
                     "Hello",
                     ["facebook"],
                     "https://example.com/image.png",
+                    "Asia/Kolkata",
+                    "Asia/Kolkata",
                 )
             ])
 

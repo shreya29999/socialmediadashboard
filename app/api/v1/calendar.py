@@ -1,7 +1,11 @@
 import calendar
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
 from app.api.dependencies import get_current_user
+from app.core.utils import (
+    schedule_datetime_from_utc,
+    utc_datetime_to_isoformat,
+)
 from app.repositories.analytics_repository import get_posts_for_calendar
 
 router = APIRouter(
@@ -24,7 +28,7 @@ def get_calendar(
             month.split("-"),
         )
 
-        start_date = datetime(
+        month_start = datetime(
             year,
             month_number,
             1,
@@ -36,7 +40,7 @@ def get_calendar(
             month_number,
         )[1]
 
-        end_date = datetime(
+        month_end = datetime(
             year,
             month_number,
             last_day,
@@ -45,6 +49,8 @@ def get_calendar(
             59,
             tzinfo=timezone.utc,
         )
+        start_date = month_start - timedelta(days=1)
+        end_date = month_end + timedelta(days=1)
 
     except (ValueError, TypeError):
         raise HTTPException(
@@ -59,11 +65,34 @@ def get_calendar(
     )
 
     calendar_data = {}
+    month_posts = []
 
     for post in posts or []:
-        date_key = post["scheduled_at"].strftime(
-            "%Y-%m-%d"
-        )
+        local_scheduled_at = None
+        for timezone_name in (
+            post.get("timezone"),
+            post.get("user_timezone"),
+            "UTC",
+        ):
+            try:
+                local_scheduled_at = schedule_datetime_from_utc(
+                    post["scheduled_at"],
+                    timezone_name or "UTC",
+                )
+                break
+            except ValueError:
+                continue
+        if local_scheduled_at is None:
+            raise ValueError("UTC timezone conversion unexpectedly failed")
+
+        if (
+            local_scheduled_at.year != year
+            or local_scheduled_at.month != month_number
+        ):
+            continue
+
+        month_posts.append(post)
+        date_key = local_scheduled_at.strftime("%Y-%m-%d")
 
         if date_key not in calendar_data:
             calendar_data[date_key] = []
@@ -76,9 +105,7 @@ def get_calendar(
         calendar_data[date_key].append(
             {
                 "post_id": post["id"],
-                "scheduled_at": post[
-                    "scheduled_at"
-                ].isoformat(),
+                "scheduled_at": utc_datetime_to_isoformat(post["scheduled_at"]),
                 "content": content,
                 "platforms": post["platforms"],
                 "status": post["status"],
@@ -88,5 +115,5 @@ def get_calendar(
     return {
         "month": month,
         "calendar": calendar_data,
-        "total": len(posts) if posts else 0,
+        "total": len(month_posts),
     }

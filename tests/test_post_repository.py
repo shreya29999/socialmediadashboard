@@ -39,6 +39,7 @@ def test_get_post_by_id_returns_dict(monkeypatch):
                     content_text="Hello world",
                     media_url="https://example.com/image.png",
                     platforms=["facebook"],
+                    timezone="Asia/Kolkata",
                 )
 
             return None
@@ -60,3 +61,4 @@ def test_get_post_by_id_returns_dict(monkeypatch):
     assert post["content_text"] == "Hello world"
     assert post["media_url"] == "https://example.com/image.png"
     assert post["platforms"] == ["facebook"]
+    assert post["timezone"] == "Asia/Kolkata"

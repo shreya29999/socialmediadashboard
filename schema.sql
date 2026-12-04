@@ -299,6 +299,7 @@ CREATE TABLE public.scheduled_posts (
     template_id integer NOT NULL,
     scheduled_at timestamp without time zone,
     confirmation_sent_at timestamp without time zone,
+    admin_requested_at timestamp without time zone,
     confirmation_token text,
     superadmin_token text,
     token_used boolean DEFAULT false NOT NULL,

@@ -170,7 +170,7 @@ def save_confirmation_token(post_id: int, token: str):
         if not post:
             return None
         post.confirmation_token = token
-        post.confirmation_sent_at = datetime.utcnow()
+        post.confirmation_sent_at = datetime.now(timezone.utc)
         post.token_used = False
         db.commit()
         return {
@@ -187,7 +187,7 @@ def approve_post(post_id: int):
         if not post:
             return None
         post.status = "approved"
-        post.approved_at = datetime.utcnow()
+        post.approved_at = datetime.now(timezone.utc)
         post.token_used = True
         db.commit()
         return {"id": post.id, "status": post.status, "approved_at": post.approved_at}
@@ -236,10 +236,13 @@ def get_post_by_id(post_id: int):
             "status": post.status,
             "scheduled_at": post.scheduled_at,
             "confirmation_sent_at": post.confirmation_sent_at,
+            "created_at": getattr(post, "created_at", None),
             "confirmation_token": post.confirmation_token,
             "superadmin_token": post.superadmin_token,
+            "admin_token": post.superadmin_token,
             "token_used": post.token_used,
             "superadmin_token_used": post.superadmin_token_used,
+            "admin_token_used": post.superadmin_token_used,
             "approved_at": post.approved_at,
             "rejection_reason": post.rejection_reason,
             "ai_generated": post.ai_generated,
@@ -249,6 +252,7 @@ def get_post_by_id(post_id: int):
             "content_text": template.content_text,
             "media_url": template.media_url,
             "platforms": template.platforms,
+            "timezone": template.timezone,
         }
 
 
@@ -289,6 +293,7 @@ def update_post(post_id: int, **kwargs):
         if kwargs.get("clear_confirmation"):
             post.confirmation_token = None
             post.confirmation_sent_at = None
+            post.admin_requested_at = None
             post.token_used = False
 
         template = db.get(PostTemplate, post.template_id)

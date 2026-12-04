@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -169,7 +169,7 @@ def update_last_login(user_id: int):
         user = db.get(User, user_id)
         if not user:
             return None
-        user.last_login_at = datetime.utcnow()
+        user.last_login_at = datetime.now(timezone.utc)
         db.commit()
         return {"id": user.id, "last_login_at": user.last_login_at}
 

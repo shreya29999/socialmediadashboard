@@ -73,14 +73,14 @@ def parse_schedule_datetime(
     if isinstance(value, str):
         value = datetime.fromisoformat(value.replace("Z", "+00:00"))
 
-    if value.tzinfo is None:
+    if value.tzinfo is None or value.utcoffset() is None:
         return value.replace(tzinfo=schedule_timezone)
 
     return value.astimezone(schedule_timezone)
 
 
 def schedule_datetime_to_utc_naive(value: datetime) -> datetime:
-    if value.tzinfo is None:
+    if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError("Scheduled datetime must include a timezone")
     return value.astimezone(timezone.utc).replace(tzinfo=None)
 
@@ -94,9 +94,82 @@ def schedule_datetime_from_utc(
     except ZoneInfoNotFoundError as exc:
         raise ValueError(f"Unknown timezone: {timezone_name}") from exc
 
-    if value.tzinfo is None:
+    if value.tzinfo is None or value.utcoffset() is None:
         value = value.replace(tzinfo=timezone.utc)
     return value.astimezone(schedule_timezone)
+
+
+def utc_datetime_to_isoformat(value: datetime) -> str:
+    if value.tzinfo is None or value.utcoffset() is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat()
+
+
+def format_schedule_for_email(
+    dt_utc: datetime,
+    tz_name: str | None,
+) -> str:
+    if dt_utc.tzinfo is None or dt_utc.utcoffset() is None:
+        dt_utc = dt_utc.replace(tzinfo=timezone.utc)
+    dt_utc = dt_utc.astimezone(timezone.utc)
+
+    try:
+        schedule_timezone = ZoneInfo(tz_name or "UTC")
+    except (ZoneInfoNotFoundError, ValueError):
+        schedule_timezone = timezone.utc
+
+    local_time = dt_utc.astimezone(schedule_timezone)
+    return (
+        f"{local_time:%B %d, %Y at %I:%M %p} {local_time.tzname()} "
+        f"({dt_utc:%I:%M %p} UTC)"
+    )
+
+
+def build_schedule_label(
+    scheduled_at_utc: datetime,
+    post_tz: str | None,
+    owner_tz: str | None,
+    admin_tz: str | None = None,
+) -> str:
+    timezone_name = post_tz or owner_tz or "UTC"
+    try:
+        post_timezone = ZoneInfo(timezone_name)
+    except (ZoneInfoNotFoundError, TypeError, ValueError):
+        timezone_name = "UTC"
+        post_timezone = ZoneInfo("UTC")
+
+    label = format_schedule_for_email(scheduled_at_utc, timezone_name)
+    if not admin_tz:
+        return label
+
+    try:
+        admin_timezone = ZoneInfo(admin_tz)
+    except (ZoneInfoNotFoundError, TypeError, ValueError):
+        return label
+
+    if admin_timezone.key.upper() in {
+        "UTC",
+        "ETC/UTC",
+        "GMT",
+        "ETC/GMT",
+        "GMT0",
+        "GREENWICH",
+        "UCT",
+        "UNIVERSAL",
+        "ZULU",
+    } or admin_timezone.key == post_timezone.key:
+        return label
+
+    if (
+        scheduled_at_utc.tzinfo is None
+        or scheduled_at_utc.utcoffset() is None
+    ):
+        scheduled_at_utc = scheduled_at_utc.replace(tzinfo=timezone.utc)
+    admin_local_time = scheduled_at_utc.astimezone(admin_timezone)
+    return (
+        f"{label} · {admin_local_time:%I:%M %p} "
+        f"{admin_local_time.tzname()} for you"
+    )
 
 
 def calculate_next_dates(
@@ -198,8 +271,8 @@ def generate_post_preview(post: dict) -> dict:
         text = text[:177].rstrip() + "..."
 
     scheduled_at = post.get("scheduled_at")
-    if hasattr(scheduled_at, "isoformat"):
-        scheduled_at = scheduled_at.isoformat()
+    if isinstance(scheduled_at, datetime):
+        scheduled_at = utc_datetime_to_isoformat(scheduled_at)
 
     return {
         "text_preview": text,

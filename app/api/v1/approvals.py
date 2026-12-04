@@ -5,8 +5,8 @@ from app.core.utils import verify_confirmation_token
 from app.repositories.post_repository import (
     get_post_by_id,
     mark_token_used,
-    approve_post,
 )
+from app.core.utils import utc_datetime_to_isoformat
 
 from app.repositories.approval_repository import (
     admin_final_approve,
@@ -15,6 +15,8 @@ from app.repositories.approval_repository import (
 )
 
 from app.schemas.auth import RejectRequest
+
+from app.workers.tasks import escalate_to_admin
 
 
 router = APIRouter(
@@ -40,12 +42,6 @@ def hr_approve(
             detail="Post not found",
         )
 
-    if post["status"] != "awaiting_hr_approval":
-        raise HTTPException(
-            status_code=400,
-            detail=f"Post is not awaiting HR approval. Current status: {post['status']}",
-        )
-
     if not verify_confirmation_token(
         token,
         post["confirmation_token"],
@@ -61,6 +57,12 @@ def hr_approve(
             detail="Token already used",
         )
 
+    if post["status"] != "awaiting_hr_approval":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Post is not awaiting HR approval. Current status: {post['status']}",
+        )
+
     # Mark HR confirmation token as used
     mark_token_used(post_id)
 
@@ -70,18 +72,12 @@ def hr_approve(
         "approved",
     )
 
-    # Mark post as approved
-    # The publishing worker will publish it
-    # when scheduled_at is reached.
-    approve_post(post_id)
+    escalate_to_admin(post_id, "approved")
 
     return {
-        "message": (
-            "HR approved successfully. "
-            "Post will be published at the scheduled time."
-        ),
+        "message": "HR approved. Post is now waiting for admin final approval.",
         "post_id": post_id,
-        "scheduled_at": post["scheduled_at"],
+        "scheduled_at": utc_datetime_to_isoformat(post["scheduled_at"]),
     }
 
 
@@ -102,12 +98,6 @@ def hr_reject(
             detail="Post not found",
         )
 
-    if post["status"] != "awaiting_hr_approval":
-        raise HTTPException(
-            status_code=400,
-            detail=f"Post status is: {post['status']}",
-        )
-
     if not verify_confirmation_token(
         req.token,
         post["confirmation_token"],
@@ -123,6 +113,12 @@ def hr_reject(
             detail="Token already used",
         )
 
+    if post["status"] != "awaiting_hr_approval":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Post status is: {post['status']}",
+        )
+
     # Mark token as used
     mark_token_used(post_id)
 
@@ -132,6 +128,8 @@ def hr_reject(
         "rejected",
         req.reason,
     )
+
+    escalate_to_admin(post_id, "rejected", req.reason)
 
     return {
         "message": "HR rejected the post.",
