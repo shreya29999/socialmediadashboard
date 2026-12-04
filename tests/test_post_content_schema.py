@@ -34,3 +34,9 @@ def test_post_schemas_reject_captions_over_2000_characters():
 
     with pytest.raises(ValidationError):
         UpdatePostRequest(content_text=caption)
+
+
+def test_update_post_accepts_generated_image_url():
+    request = UpdatePostRequest(image_url="https://example.com/image.png")
+
+    assert request.media_url == "https://example.com/image.png"

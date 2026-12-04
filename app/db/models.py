@@ -247,6 +247,7 @@ class PostTemplate(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     content_text: Mapped[str] = mapped_column(Text, nullable=False)
+    generation_title: Mapped[str | None] = mapped_column(String(500), nullable=True)
     media_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     platforms: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False)
     recurrence_type: Mapped[str] = mapped_column(String(50), default="ONE_TIME")

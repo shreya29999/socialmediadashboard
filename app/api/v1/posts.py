@@ -390,19 +390,60 @@ async def generate_ai_post(
     current_user: dict = Depends(get_current_user),
 ):
     user_id = current_user["user_id"]
+    title = (req.title or "").strip()
+    platforms = [platform.value for platform in req.platforms or []]
+
+    if req.post_id is not None:
+        existing_post = get_post_by_id(req.post_id)
+        if not existing_post:
+            raise HTTPException(status_code=404, detail="Post not found")
+        if existing_post["user_id"] != user_id:
+            raise HTTPException(status_code=403, detail="Not your post")
+        if existing_post["status"] != "draft":
+            raise HTTPException(status_code=400, detail="Only drafts can be regenerated")
+
+        title = (
+            existing_post.get("generation_title") or title
+        ).strip()
+        stored_platforms = existing_post.get("platforms") or []
+        if stored_platforms:
+            platforms = [
+                str(getattr(platform, "value", platform))
+                for platform in stored_platforms
+            ]
+
+    if len(title) < 3:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "The original generation title is missing or invalid for "
+                "this draft. Provide the original title once to enable "
+                "regeneration."
+            ),
+        )
+
+    if not platforms:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "No platforms are saved for this post. Select at least one "
+                "platform to regenerate it."
+            ),
+        )
 
     try:
         task = generate_post_task.delay(
-        user_id=user_id,
-        title=req.title,
-        platforms=[platform.value for platform in req.platforms],
-        generate_image=req.generate_image,
-        scheduled_at=(
-        req.scheduled_at.isoformat()
-        if req.scheduled_at
-        else None
-       ),
-       )
+            user_id=user_id,
+            title=title,
+            platforms=platforms,
+            generate_image=req.generate_image,
+            existing_post_id=req.post_id,
+            scheduled_at=(
+                req.scheduled_at.isoformat()
+                if req.scheduled_at
+                else None
+            ),
+        )
         
 
         logger.info(

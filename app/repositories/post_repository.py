@@ -17,11 +17,13 @@ def create_post_template(
     end_date: datetime | None = None,
     max_occurrences: int | None = None,
     timezone: str = "UTC",
+    generation_title: str | None = None,
 ):
     with SessionLocal() as db:
         template = PostTemplate(
             user_id=user_id,
             content_text=content_text,
+            generation_title=generation_title,
             media_url=media_url,
             platforms=list(platforms or []),
             recurrence_type=recurrence_type,
@@ -38,6 +40,7 @@ def create_post_template(
             "id": template.id,
             "user_id": template.user_id,
             "content_text": template.content_text,
+            "generation_title": template.generation_title,
             "media_url": template.media_url,
             "platforms": template.platforms,
             "recurrence_type": template.recurrence_type,
@@ -59,6 +62,7 @@ def get_template_by_id(template_id: int):
             "id": template.id,
             "user_id": template.user_id,
             "content_text": template.content_text,
+            "generation_title": template.generation_title,
             "media_url": template.media_url,
             "platforms": template.platforms,
             "recurrence_type": template.recurrence_type,
@@ -140,6 +144,7 @@ def create_ai_generated_post(
         template = PostTemplate(
             user_id=user_id,
             content_text=content_text,
+            generation_title=generation_title,
             media_url=media_url,
             platforms=list(platforms or []),
             recurrence_type="ONE_TIME",
@@ -250,6 +255,7 @@ def get_post_by_id(post_id: int):
             "trigger_name": post.trigger_name,
             "reposted_from_id": post.reposted_from_id,
             "content_text": template.content_text,
+            "generation_title": template.generation_title,
             "media_url": template.media_url,
             "platforms": template.platforms,
             "timezone": template.timezone,
@@ -275,6 +281,7 @@ def update_post_template(template_id: int, **kwargs):
         return {
             "id": template.id,
             "content_text": template.content_text,
+            "generation_title": template.generation_title,
             "media_url": template.media_url,
             "platforms": template.platforms,
         }
@@ -300,6 +307,8 @@ def update_post(post_id: int, **kwargs):
         if template:
             if "content_text" in kwargs and kwargs["content_text"] is not None:
                 template.content_text = kwargs["content_text"]
+            if "generation_title" in kwargs and kwargs["generation_title"] is not None:
+                template.generation_title = kwargs["generation_title"]
             if "media_url" in kwargs and kwargs["media_url"] is not None:
                 template.media_url = kwargs["media_url"]
             if "platforms" in kwargs and kwargs["platforms"] is not None:

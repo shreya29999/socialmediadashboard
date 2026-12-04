@@ -1,6 +1,6 @@
 from enum import Enum
 from typing import Optional, List
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 from datetime import datetime
 
 class RecurrenceType(str, Enum):
@@ -39,7 +39,10 @@ class CreatePostRequest(BaseModel):
     timezone: Optional[str] = None
 class UpdatePostRequest(BaseModel):
     content_text : Optional[str] = Field(None, max_length=2000)
-    media_url    : Optional[str] = None
+    media_url    : Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("media_url", "image_url"),
+    )
     platforms    : Optional[List[Platform]] = None
     scheduled_at : Optional[str] = None
     timezone     : Optional[str] = None
@@ -48,15 +51,14 @@ class GeneratePostRequest(BaseModel):
     """
     Request Schemas for AI-Based social Media Post
     """
-    title: str = Field(
-        ...,
-        min_length=3,
+    title: Optional[str] = Field(
+        None,
         max_length=500,
         description="Topic or title for the AI-generated social media post.",
     )
 
-    platforms: list[Platform] = Field(
-        ...,
+    platforms: Optional[list[Platform]] = Field(
+        None,
         description="Social media platform for the generated post.",
     )
     generate_image: bool = Field(
@@ -64,6 +66,7 @@ class GeneratePostRequest(BaseModel):
         description="Whether to generate an AI image for the post.",
     )
     scheduled_at: Optional[datetime] = None
+    post_id: Optional[int] = None
 
 
 class SubmitPostRequest(BaseModel):

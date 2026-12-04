@@ -8,3 +8,83 @@ def test_generate_post_request_allows_omitted_schedule():
     )
 
     assert request.scheduled_at is None
+
+
+def test_generate_post_request_allows_regeneration_with_only_post_id():
+    request = GeneratePostRequest(post_id=63)
+
+    assert request.title is None
+    assert request.platforms is None
+
+
+def test_regeneration_uses_saved_title_and_platforms(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.api.v1 import posts
+
+    monkeypatch.setattr(
+        posts,
+        "get_post_by_id",
+        lambda post_id: {
+            "id": post_id,
+            "user_id": 7,
+            "status": "draft",
+            "generation_title": "Original campaign title",
+            "platforms": ["linkedin"],
+        },
+    )
+    queued = {}
+
+    def fake_delay(**kwargs):
+        queued.update(kwargs)
+        return SimpleNamespace(id="task-1")
+
+    monkeypatch.setattr(posts.generate_post_task, "delay", fake_delay)
+
+    asyncio.run(
+        posts.generate_ai_post(
+            GeneratePostRequest(
+                post_id=63,
+                title="An edited caption, not the original title",
+                platforms=["instagram"],
+            ),
+            current_user={"user_id": 7},
+        )
+    )
+
+    assert queued["title"] == "Original campaign title"
+    assert queued["platforms"] == ["linkedin"]
+    assert queued["existing_post_id"] == 63
+
+
+def test_regeneration_explains_when_legacy_draft_has_no_saved_title(monkeypatch):
+    import asyncio
+
+    import pytest
+    from fastapi import HTTPException
+
+    from app.api.v1 import posts
+
+    monkeypatch.setattr(
+        posts,
+        "get_post_by_id",
+        lambda post_id: {
+            "id": post_id,
+            "user_id": 7,
+            "status": "draft",
+            "generation_title": None,
+            "platforms": ["linkedin"],
+        },
+    )
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(
+            posts.generate_ai_post(
+                GeneratePostRequest(post_id=63),
+                current_user={"user_id": 7},
+            )
+        )
+
+    assert error.value.status_code == 400
+    assert "original generation title" in error.value.detail.lower()

@@ -35,6 +35,7 @@ app.add_middleware(
         "http://127.0.0.1:5174",
         "https://espresso-expulsion-luckily.ngrok-free.dev",
         "https://social-media-dashboard-frontend-2.onrender.com",
+        "http://localhost:3001",
     ],
     allow_credentials=True,
     allow_methods=["*"],

@@ -161,6 +161,7 @@ def generate_post_task(
     platforms: list[str],
     generate_image: bool = True,
     scheduled_at: str | None = None,
+    existing_post_id: int | None = None,
 ):
     logger.info(
         "Starting async post generation | user_id=%s | title=%s | platforms=%s",
@@ -182,6 +183,7 @@ def generate_post_task(
                 platforms=platforms,
                 generate_image=generate_image,
                 scheduled_at=parsed_scheduled_at,
+                existing_post_id=existing_post_id,
             )
         )
 

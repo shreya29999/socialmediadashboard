@@ -223,6 +223,7 @@ CREATE TABLE public.post_templates (
     id integer NOT NULL,
     user_id integer NOT NULL,
     content_text text NOT NULL,
+    generation_title character varying(500),
     media_url text,
     platforms character varying[] NOT NULL,
     recurrence_type character varying(50) DEFAULT 'ONE_TIME'::character varying NOT NULL,

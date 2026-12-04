@@ -3,6 +3,8 @@ from typing  import Optional
 from app.repositories.post_repository import (
     create_post_template,
     create_scheduled_post,
+    get_post_by_id,
+    update_post,
 )
 from app.repositories.user_repository import get_user_profile
 from app.ai.event_fetcher import(
@@ -18,6 +20,7 @@ class PostService:
         platforms: list[str],
         generate_image:bool = True,
         scheduled_at: Optional[datetime] = None,
+        existing_post_id: Optional[int] = None,
     ):
         logger.info(
             "Starting AI post generation | user_id=%s | title=%s | platform=%s",
@@ -30,9 +33,17 @@ class PostService:
         if not profile:
             raise RuntimeError("User profile not found.")
 
+        existing_post = None
+        generation_title = title
+        if existing_post_id is not None:
+            existing_post = get_post_by_id(existing_post_id)
+            if not existing_post or existing_post["user_id"] != user_id or existing_post["status"] != "draft":
+                raise RuntimeError("The draft is unavailable for regeneration.")
+            generation_title = existing_post.get("generation_title") or title
+
         content = generate_post_content_from_title(
             profile=profile,
-            title=title,
+            title=generation_title,
             platform=platforms[0],
         )
         caption = (content.get("caption") or "").strip()
@@ -69,10 +80,29 @@ class PostService:
                 user_id,
             )
 
+        if existing_post_id is not None:
+            update_post(
+                existing_post_id,
+                content_text=caption,
+                generation_title=generation_title,
+                **({"media_url": image_url} if image_url else {}),
+            )
+            return {
+                "post_id": existing_post_id,
+                "title": generation_title,
+                "platforms": platforms,
+                "caption": caption,
+                "image_prompt": image_prompt,
+                "image_url": image_url or existing_post.get("media_url"),
+                "status": "draft",
+                "scheduled_at": None,
+            }
+
         template_start_date = scheduled_at or datetime.now(timezone.utc)
         template = create_post_template(
             user_id=user_id,
             content_text=caption,
+            generation_title=generation_title,
             media_url=image_url,
             platforms=platforms,
             recurrence_type="ONE_TIME",
@@ -107,7 +137,7 @@ class PostService:
 
         return {
             "post_id": post_id,
-            "title": title,
+            "title": generation_title,
             "platforms": platforms,
             "caption": caption,
             "image_prompt": image_prompt,
