@@ -368,8 +368,15 @@ def test_confirmation_and_admin_review_emails_use_formatted_schedule(monkeypatch
 
     tasks.send_confirmation_task.run()
 
-    expected = "December 05, 2026 at 06:30 PM IST (01:00 PM UTC)"
-    assert [entry[1]["scheduled_at"] for entry in sent] == [expected, expected]
+    owner_schedule = "December 05, 2026 at 06:30 PM IST (01:00 PM UTC)"
+    admin_schedule = (
+        "December 05, 2026 at 01:00 PM UTC (01:00 PM UTC) · "
+        f"Post timezone: {owner_schedule}"
+    )
+    assert [entry[1]["scheduled_at"] for entry in sent] == [
+        owner_schedule,
+        admin_schedule,
+    ]
 
     from app.services import email
 
@@ -391,7 +398,7 @@ def test_confirmation_and_admin_review_emails_use_formatted_schedule(monkeypatch
         to_email="admin@example.com",
         post_content="A scheduled post",
         platforms=["linkedin"],
-        scheduled_at=expected,
+        scheduled_at=admin_schedule,
         approve_url="https://example.com/admin-approve",
         reject_url="https://example.com/admin-reject",
         hr_status="approved",
@@ -399,8 +406,11 @@ def test_confirmation_and_admin_review_emails_use_formatted_schedule(monkeypatch
 
     assert len(delivered) == 2
     assert all(
-        expected in mail["subject"] and expected in mail["html_body"]
-        for mail in delivered
+        schedule in mail["subject"] and schedule in mail["html_body"]
+        for schedule, mail in zip(
+            (owner_schedule, admin_schedule),
+            delivered,
+        )
     )
 
 

@@ -138,38 +138,23 @@ def build_schedule_label(
         timezone_name = "UTC"
         post_timezone = ZoneInfo("UTC")
 
-    label = format_schedule_for_email(scheduled_at_utc, timezone_name)
+    post_label = format_schedule_for_email(scheduled_at_utc, timezone_name)
     if not admin_tz:
-        return label
+        return post_label
 
     try:
         admin_timezone = ZoneInfo(admin_tz)
     except (ZoneInfoNotFoundError, TypeError, ValueError):
-        return label
+        return post_label
 
-    if admin_timezone.key.upper() in {
-        "UTC",
-        "ETC/UTC",
-        "GMT",
-        "ETC/GMT",
-        "GMT0",
-        "GREENWICH",
-        "UCT",
-        "UNIVERSAL",
-        "ZULU",
-    } or admin_timezone.key == post_timezone.key:
-        return label
+    if admin_timezone.key == post_timezone.key:
+        return post_label
 
-    if (
-        scheduled_at_utc.tzinfo is None
-        or scheduled_at_utc.utcoffset() is None
-    ):
-        scheduled_at_utc = scheduled_at_utc.replace(tzinfo=timezone.utc)
-    admin_local_time = scheduled_at_utc.astimezone(admin_timezone)
-    return (
-        f"{label} · {admin_local_time:%I:%M %p} "
-        f"{admin_local_time.tzname()} for you"
+    admin_label = format_schedule_for_email(
+        scheduled_at_utc,
+        admin_timezone.key,
     )
+    return f"{admin_label} · Post timezone: {post_label}"
 
 
 def calculate_next_dates(

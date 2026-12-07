@@ -391,6 +391,63 @@ def test_admin_managed_posts_cannot_bypass_approval_with_manual_publish_or_retry
     assert retry_error.value.status_code == 400
 
 
+def test_instant_publish_of_admin_managed_draft_submits_for_approval(monkeypatch):
+    from app.api.v1 import posts
+
+    post = {
+        "id": 350,
+        "user_id": 7,
+        "template_id": 45,
+        "status": "draft",
+        "reposted_from_id": None,
+        "timezone": None,
+    }
+    updates = []
+    template_updates = []
+    confirmation_tasks = []
+    monkeypatch.setattr(posts, "get_post_by_id", lambda post_id: post)
+    monkeypatch.setattr(
+        posts,
+        "get_user_by_id",
+        lambda user_id: {
+            "id": user_id,
+            "admin_id": 9,
+            "timezone": "Asia/Kolkata",
+        },
+    )
+    monkeypatch.setattr(
+        posts,
+        "update_post",
+        lambda post_id, **kwargs: updates.append((post_id, kwargs)),
+    )
+    monkeypatch.setattr(
+        posts,
+        "update_post_template",
+        lambda template_id, **kwargs: template_updates.append(
+            (template_id, kwargs)
+        ),
+    )
+    monkeypatch.setattr(
+        posts.send_confirmation_task,
+        "delay",
+        lambda: confirmation_tasks.append(True),
+    )
+
+    response = posts.publish_now(post["id"], current_user={"user_id": 7})
+
+    assert response["message"] == "Post 350 submitted for approval"
+    assert response["status"] == "scheduled"
+    assert updates[0][0] == post["id"]
+    assert updates[0][1]["status"] == "scheduled"
+    assert updates[0][1]["clear_confirmation"] is True
+    submitted_at = datetime.fromisoformat(response["scheduled_at"])
+    assert abs(
+        (datetime.now(timezone.utc) - submitted_at).total_seconds()
+    ) < 5
+    assert template_updates == [(45, {"timezone": "Asia/Kolkata"})]
+    assert confirmation_tasks == [True]
+
+
 def test_post_repository_exposes_admin_token_names_used_by_approval_routes(
     monkeypatch,
 ):

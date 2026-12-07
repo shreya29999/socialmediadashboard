@@ -9,7 +9,7 @@ SCHEDULED_AT = datetime(2026, 12, 3, 9, 42, tzinfo=UTC)
 IST_LABEL = "December 03, 2026 at 03:12 PM IST (09:42 AM UTC)"
 
 
-def test_schedule_label_uses_post_timezone_and_admin_local_time():
+def test_schedule_label_prioritizes_admin_timezone_and_includes_post_timezone():
     from app.core.utils import build_schedule_label
 
     assert build_schedule_label(
@@ -17,13 +17,19 @@ def test_schedule_label_uses_post_timezone_and_admin_local_time():
         "Asia/Kolkata",
         "UTC",
         "Europe/London",
-    ) == f"{IST_LABEL} · 09:42 AM GMT for you"
+    ) == (
+        "December 03, 2026 at 09:42 AM GMT (09:42 AM UTC) · "
+        f"Post timezone: {IST_LABEL}"
+    )
     assert build_schedule_label(
         SCHEDULED_AT,
         "Asia/Kolkata",
         "UTC",
         "UTC",
-    ) == IST_LABEL
+    ) == (
+        "December 03, 2026 at 09:42 AM UTC (09:42 AM UTC) · "
+        f"Post timezone: {IST_LABEL}"
+    )
     assert build_schedule_label(
         SCHEDULED_AT,
         "Asia/Kolkata",

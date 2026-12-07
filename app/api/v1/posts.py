@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -753,6 +753,32 @@ def publish_now(
                 "link emailed to you, not published directly."
             ),
         )
+
+    owner = get_user_by_id(post["user_id"])
+    if owner and owner.get("admin_id") and post["status"] == "draft":
+        scheduled_at = datetime.now(timezone.utc)
+        schedule_timezone = (
+            post.get("timezone")
+            or owner.get("timezone")
+            or "UTC"
+        )
+        update_post(
+            post_id,
+            scheduled_at=schedule_datetime_to_utc_naive(scheduled_at),
+            status="scheduled",
+            clear_confirmation=True,
+        )
+        update_post_template(
+            post["template_id"],
+            timezone=schedule_timezone,
+        )
+        send_confirmation_task.delay()
+        return {
+            "message": f"Post {post_id} submitted for approval",
+            "post_id": post_id,
+            "status": "scheduled",
+            "scheduled_at": utc_datetime_to_isoformat(scheduled_at),
+        }
 
     _ensure_manual_publish_allowed(post)
 
