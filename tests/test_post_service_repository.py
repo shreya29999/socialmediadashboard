@@ -79,3 +79,65 @@ def test_generate_and_store_uses_repository_layer(monkeypatch):
     assert result["status"] == "draft"
     assert result["scheduled_at"] is None
     assert result["image_url"] == "https://example.com/image.png"
+
+
+def test_regeneration_uses_current_caption_as_generation_source(monkeypatch):
+    source_caption = (
+        "Python Developer\n\n"
+        "Experience: 1–2 years\n"
+        "Apply by: 31 December 2026\n"
+        "Apply at: jobs@example.com"
+    )
+    calls = {}
+
+    monkeypatch.setattr(
+        "app.services.post_service.get_user_profile",
+        lambda user_id: {"brand_name": "Acme", "tone": "professional"},
+    )
+    monkeypatch.setattr(
+        "app.services.post_service.get_post_by_id",
+        lambda post_id: {
+            "id": post_id,
+            "user_id": 2,
+            "status": "draft",
+            "generation_title": "Python Developer",
+            "content_text": source_caption,
+            "media_url": None,
+        },
+    )
+
+    def generate_content(profile, title, platform, creative_direction=None):
+        calls["generation_source"] = title
+        return {
+            "caption": source_caption,
+            "image_prompt": "A Python developer working at a laptop.",
+        }
+
+    def update_existing_post(post_id, **kwargs):
+        calls["update"] = {"post_id": post_id, **kwargs}
+
+    monkeypatch.setattr(
+        "app.services.post_service.generate_post_content_from_title",
+        generate_content,
+    )
+    monkeypatch.setattr(
+        "app.services.post_service.update_post",
+        update_existing_post,
+    )
+
+    import app.services.post_service as post_service_module
+
+    result = asyncio.run(
+        post_service_module.PostService.generate_and_store(
+            user_id=2,
+            title="Python Developer",
+            platforms=["linkedin"],
+            generate_image=False,
+            existing_post_id=77,
+        )
+    )
+
+    assert calls["generation_source"] == source_caption
+    assert calls["update"]["content_text"] == source_caption
+    assert calls["update"]["generation_title"] == "Python Developer"
+    assert result["title"] == "Python Developer"

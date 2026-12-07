@@ -36,15 +36,19 @@ class PostService:
 
         existing_post = None
         generation_title = title
+        generation_source = title
         if existing_post_id is not None:
             existing_post = get_post_by_id(existing_post_id)
             if not existing_post or existing_post["user_id"] != user_id or existing_post["status"] != "draft":
                 raise RuntimeError("The draft is unavailable for regeneration.")
             generation_title = existing_post.get("generation_title") or title
+            generation_source = (
+                existing_post.get("content_text") or generation_title
+            )
 
         content = generate_post_content_from_title(
             profile=profile,
-            title=generation_title,
+            title=generation_source,
             platform=platforms[0],
             creative_direction=(creative_direction or "").strip() or None,
         )
