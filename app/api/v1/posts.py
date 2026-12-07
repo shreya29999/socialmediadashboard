@@ -8,6 +8,7 @@ from app.ai.event_fetcher import (
     generate_post_content_from_title,
 )
 from app.api.dependencies import (
+    can_access_resource,
     get_actor_user,
     get_current_user,
 )
@@ -504,7 +505,7 @@ def get_post(
             detail="Post not found",
         )
 
-    if post["user_id"] != current_user["user_id"]:
+    if not can_access_resource(post["user_id"], current_user):
         raise HTTPException(
             status_code=403,
             detail="Not your post",
@@ -1053,6 +1054,7 @@ def repost(
         scheduled_at=scheduled_str,
         approve_url=approve_url,
         reject_url=reject_url,
+        post_url=f"{FRONTEND_URL}/posts/{new_post_id}/edit",
     )
 
     if owner.get("admin_id"):
@@ -1081,7 +1083,7 @@ def repost(
                 reject_url="",
                 hr_status="pending",
                 user_email=owner["email"],
-                post_url=f"{FRONTEND_URL}/admin/pending",
+                post_url=f"{FRONTEND_URL}/posts/{new_post_id}",
                 decision_ready=False,
             )
 

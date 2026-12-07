@@ -153,3 +153,45 @@ def test_posts_list_returns_persisted_creation_timestamp(
     assert response["posts"][0]["created_at"] == "2026-11-30T09:15:00+00:00"
     assert response["posts"][0]["scheduled_at"] == "2026-12-15T10:00:00+00:00"
     assert response["posts"][0]["user_id"] == expected_user_id
+
+
+def test_get_post_allows_assigned_admin_to_view_team_post(monkeypatch):
+    from app.api.v1 import posts
+
+    post = {
+        "id": 41,
+        "user_id": 7,
+        "status": "awaiting_admin_approval",
+        "timezone": "Asia/Kolkata",
+    }
+    monkeypatch.setattr(posts, "get_post_by_id", lambda post_id: post)
+    monkeypatch.setattr(
+        posts,
+        "can_access_resource",
+        lambda resource_user_id, current_user: (
+            resource_user_id == 7 and current_user["user_id"] == 12
+        ),
+    )
+
+    response = posts.get_post(41, {"user_id": 12})
+
+    assert response["id"] == 41
+    assert "timezone" not in response
+
+
+def test_get_post_keeps_unassigned_user_access_denied(monkeypatch):
+    from fastapi import HTTPException
+
+    from app.api.v1 import posts
+
+    monkeypatch.setattr(
+        posts,
+        "get_post_by_id",
+        lambda post_id: {"id": 41, "user_id": 7},
+    )
+    monkeypatch.setattr(posts, "can_access_resource", lambda *args: False)
+
+    with pytest.raises(HTTPException) as error:
+        posts.get_post(41, {"user_id": 99})
+
+    assert error.value.status_code == 403

@@ -271,7 +271,7 @@ def send_confirmation_task():
                         reject_url="",
                         hr_status="pending",
                         user_email=owner["email"],
-                        post_url=f"{FRONTEND_URL}/admin/pending",
+                        post_url=f"{FRONTEND_URL}/posts/{post['id']}",
                         decision_ready=False,
                     )
                     create_notification(

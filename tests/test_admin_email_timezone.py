@@ -111,7 +111,7 @@ def test_confirmation_task_uses_post_timezone_for_admin_review(monkeypatch):
 
     assert admin_emails[0]["scheduled_at"] == IST_LABEL
     assert owner_emails[0]["post_url"] == "http://localhost:5173/posts/41/edit"
-    assert admin_emails[0]["post_url"] == "http://localhost:5173/admin/pending"
+    assert admin_emails[0]["post_url"] == "http://localhost:5173/posts/41"
 
 
 @pytest.mark.parametrize("hr_status", ["approved", "rejected"])
@@ -185,6 +185,7 @@ def test_repost_admin_mail_uses_new_template_timezone(monkeypatch):
         },
     }
     admin_emails = []
+    owner_emails = []
     monkeypatch.setattr(posts, "FRONTEND_URL", "http://localhost:5173")
     monkeypatch.setattr(
         posts,
@@ -211,7 +212,11 @@ def test_repost_admin_mail_uses_new_template_timezone(monkeypatch):
     monkeypatch.setattr(posts, "hash_token", lambda token: "hashed-token")
     monkeypatch.setattr(posts, "save_confirmation_token", lambda *args: True)
     monkeypatch.setattr(posts, "update_post_status", lambda *args: None)
-    monkeypatch.setattr(posts, "send_confirmation_email", lambda **kwargs: True)
+    monkeypatch.setattr(
+        posts,
+        "send_confirmation_email",
+        lambda **kwargs: owner_emails.append(kwargs) or True,
+    )
     monkeypatch.setattr(posts, "create_notification", lambda **kwargs: None)
     monkeypatch.setattr(
         email,
@@ -236,7 +241,8 @@ def test_repost_admin_mail_uses_new_template_timezone(monkeypatch):
 
     assert response["new_post_id"] == 11
     assert admin_emails[0]["scheduled_at"] == IST_LABEL
-    assert admin_emails[0]["post_url"] == "http://localhost:5173/admin/pending"
+    assert admin_emails[0]["post_url"] == "http://localhost:5173/posts/11"
+    assert owner_emails[0]["post_url"] == "http://localhost:5173/posts/11/edit"
 
 
 def test_real_admin_email_uses_local_label_in_subject_and_body(monkeypatch):
