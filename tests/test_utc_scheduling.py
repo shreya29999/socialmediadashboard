@@ -83,7 +83,7 @@ def test_create_schedule_stores_utc_and_returns_explicit_offset(monkeypatch):
         lambda user_id: {
             "id": user_id,
             "email": "owner@example.com",
-            "timezone": "UTC",
+            "timezone": "Asia/Kolkata",
             "admin_id": None,
         },
     )
@@ -259,7 +259,7 @@ def test_repost_keeps_utc_instant_and_uses_requested_timezone(monkeypatch):
     assert stored["scheduled_at"] == datetime(2026, 12, 5, 13, 0)
     assert response["scheduled_at"] == "2026-12-05T13:00:00+00:00"
     assert sent[0]["scheduled_at"] == (
-        "December 05, 2026 at 06:30 PM IST (01:00 PM UTC)"
+        "December 05, 2026 at 06:30 PM IST"
     )
 
 
@@ -335,7 +335,7 @@ def test_confirmation_and_admin_review_emails_use_formatted_schedule(monkeypatch
         "id": 41,
         "user_id": 7,
         "scheduled_at": datetime(2026, 12, 5, 13, 0, tzinfo=timezone.utc),
-        "timezone": "Asia/Kolkata",
+        "timezone": "UTC",
         "confirmation_sent_at": None,
         "content_text": "A scheduled post",
         "platforms": ["linkedin"],
@@ -368,11 +368,8 @@ def test_confirmation_and_admin_review_emails_use_formatted_schedule(monkeypatch
 
     tasks.send_confirmation_task.run()
 
-    owner_schedule = "December 05, 2026 at 06:30 PM IST (01:00 PM UTC)"
-    admin_schedule = (
-        "December 05, 2026 at 01:00 PM UTC (01:00 PM UTC) · "
-        f"Post timezone: {owner_schedule}"
-    )
+    owner_schedule = "December 05, 2026 at 06:30 PM IST"
+    admin_schedule = "December 05, 2026 at 06:30 PM IST"
     assert [entry[1]["scheduled_at"] for entry in sent] == [
         owner_schedule,
         admin_schedule,
@@ -390,7 +387,7 @@ def test_confirmation_and_admin_review_emails_use_formatted_schedule(monkeypatch
         to_email="owner@example.com",
         post_content="A scheduled post",
         platforms=["linkedin"],
-        scheduled_at=expected,
+        scheduled_at=owner_schedule,
         approve_url="https://example.com/approve",
         reject_url="https://example.com/reject",
     )

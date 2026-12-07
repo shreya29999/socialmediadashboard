@@ -40,10 +40,128 @@ def test_title_based_caption_requests_char_range_for_every_platform(monkeypatch)
         "between 1000 and 2000 characters" in prompt
         for prompt in normalized_prompts
     )
-    assert all("1,200-1,600 characters" in prompt for prompt in normalized_prompts)
+    assert all("Aim for 1,200–1,600." in prompt for prompt in normalized_prompts)
     assert all("1001 words" not in prompt for prompt in prompts)
     assert all(options["max_tokens"] == 4096 for options in call_options)
     assert all(options["json_mode"] is True for options in call_options)
+
+
+def test_creative_direction_is_included_for_caption_and_image_generation(
+    monkeypatch,
+):
+    prompts = []
+
+    def fake_generate_llm_response(*, messages, **kwargs):
+        prompts.append(messages[0]["content"])
+        return json.dumps(
+            {
+                "caption": _caption_with_characters(1500),
+                "image_prompt": "A professional using a laptop.",
+            }
+        )
+
+    monkeypatch.setattr(
+        event_fetcher, "generate_llm_response", fake_generate_llm_response
+    )
+
+    result = event_fetcher.generate_post_content_from_title(
+        profile={"tone": "Helpful"},
+        title="A new productivity tool",
+        platform="linkedin",
+        creative_direction="Make AI approachable for curious professionals.",
+    )
+
+    assert result["caption"]
+    assert len(prompts) == 1
+    assert "Make AI approachable for curious professionals." in prompts[0]
+    assert "of both the caption and image prompt" in prompts[0]
+    assert "Creative direction may affect visual style only" in prompts[0]
+    assert "Branding is applied separately after image generation" in prompts[0]
+    normalized_prompt = " ".join(prompts[0].split())
+    assert "the app places its configured logo and footer there" in normalized_prompt
+
+
+def test_creative_direction_preserves_complete_draft_flow(monkeypatch):
+    prompts = []
+
+    def fake_generate_llm_response(*, messages, **kwargs):
+        prompts.append(messages[0]["content"])
+        return json.dumps(
+            {
+                "caption": _caption_with_characters(1500),
+                "image_prompt": "A business development team at work.",
+            }
+        )
+
+    monkeypatch.setattr(
+        event_fetcher, "generate_llm_response", fake_generate_llm_response
+    )
+
+    event_fetcher.generate_post_content_from_title(
+        profile={"tone": "Professional"},
+        title=(
+            "We're hiring a BDE in Noida.\n\n"
+            "Location: Sector 62\n"
+            "Experience: 1–3 years\n"
+            "Apply by: 31 December 2026\n\n"
+            "What we're looking for:\n"
+            "- IT project sales\n"
+            "- Lead generation\n\n"
+            "Apply at jobs@example.com\n"
+            "Application link: https://example.com/careers/bde"
+        ),
+        platform="linkedin",
+        creative_direction="Make it more confident and approachable.",
+    )
+
+    assert len(prompts) == 1
+    normalized_prompt = " ".join(prompts[0].split())
+    assert "Treat it as copy to polish, not a topic to rewrite" in normalized_prompt
+    assert "Preserve its original flow, section and bullet order" in normalized_prompt
+    assert (
+        "Treat every supplied email address, date/time/deadline, experience "
+        "requirement, and application link/URL as locked text" in normalized_prompt
+    )
+    assert "Copy each one character-for-character" in normalized_prompt
+    assert "do not reformat dates, change number ranges or units, shorten URLs" in normalized_prompt
+    assert "check that every locked detail from the source is present exactly as supplied" in normalized_prompt
+    assert "For every input, including short topics/titles, preserve each supplied email" in normalized_prompt
+    assert "This rule takes priority over style and length guidance" in normalized_prompt
+    assert "Make only light edits for grammar, clarity, and readability" in normalized_prompt
+    assert "Make it more confident and approachable." in normalized_prompt
+    assert "do not expand them to meet the general range" in normalized_prompt
+
+
+def test_hiring_prompt_avoids_placeholders_and_generic_company_claims(
+    monkeypatch,
+):
+    prompts = []
+
+    def fake_generate_llm_response(*, messages, **kwargs):
+        prompts.append(messages[0]["content"])
+        return json.dumps(
+            {
+                "caption": _caption_with_characters(1500),
+                "image_prompt": "A software team planning a project.",
+            }
+        )
+
+    monkeypatch.setattr(
+        event_fetcher, "generate_llm_response", fake_generate_llm_response
+    )
+
+    event_fetcher.generate_post_content_from_title(
+        profile={"tone": "Professional"},
+        title="Hiring a business development executive in Noida",
+        platform="linkedin",
+        creative_direction="Keep it human and professional.",
+    )
+
+    normalized_prompt = " ".join(prompts[0].split())
+    assert "Never output placeholders such as" in normalized_prompt
+    assert "Do not invent company size, customer reach" in normalized_prompt
+    assert "Avoid stock AI/recruiting phrases" in normalized_prompt
+    assert "at most 3–5 specific, relevant hashtags" in normalized_prompt
 
 
 def test_caption_character_boundaries_are_accepted(monkeypatch):

@@ -8,6 +8,7 @@ def test_generate_post_request_allows_omitted_schedule():
     )
 
     assert request.scheduled_at is None
+    assert request.creative_direction is None
 
 
 def test_generate_post_request_allows_regeneration_with_only_post_id():
@@ -48,6 +49,7 @@ def test_regeneration_uses_saved_title_and_platforms(monkeypatch):
                 post_id=63,
                 title="An edited caption, not the original title",
                 platforms=["instagram"],
+                creative_direction="Make AI approachable for curious professionals.",
             ),
             current_user={"user_id": 7},
         )
@@ -56,6 +58,9 @@ def test_regeneration_uses_saved_title_and_platforms(monkeypatch):
     assert queued["title"] == "Original campaign title"
     assert queued["platforms"] == ["linkedin"]
     assert queued["existing_post_id"] == 63
+    assert queued["creative_direction"] == (
+        "Make AI approachable for curious professionals."
+    )
 
 
 def test_regeneration_explains_when_legacy_draft_has_no_saved_title(monkeypatch):

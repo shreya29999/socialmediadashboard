@@ -56,6 +56,11 @@ class GeneratePostRequest(BaseModel):
         max_length=500,
         description="Topic or title for the AI-generated social media post.",
     )
+    creative_direction: Optional[str] = Field(
+        None,
+        max_length=1000,
+        description="Optional creative guidance for the generated caption and image.",
+    )
 
     platforms: Optional[list[Platform]] = Field(
         None,

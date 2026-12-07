@@ -21,6 +21,7 @@ class PostService:
         generate_image:bool = True,
         scheduled_at: Optional[datetime] = None,
         existing_post_id: Optional[int] = None,
+        creative_direction: Optional[str] = None,
     ):
         logger.info(
             "Starting AI post generation | user_id=%s | title=%s | platform=%s",
@@ -45,6 +46,7 @@ class PostService:
             profile=profile,
             title=generation_title,
             platform=platforms[0],
+            creative_direction=(creative_direction or "").strip() or None,
         )
         caption = (content.get("caption") or "").strip()
         image_prompt = (content.get("image_prompt") or "").strip()
@@ -63,7 +65,12 @@ class PostService:
         image_url = None
 
         if generate_image:
-            logger.info("Generating AI image | user_id=%s", user_id)
+            logger.info(
+                "Generating AI image | user_id=%s | "
+                "creative_direction_provided=%s",
+                user_id,
+                bool(creative_direction and creative_direction.strip()),
+            )
             image_url = await generate_media_url(
                 image_prompt=image_prompt,
                 profile=profile,

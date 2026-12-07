@@ -5,8 +5,12 @@ def test_footer_failure_keeps_generated_image_for_upload(monkeypatch):
     from app.ai import event_fetcher
 
     uploaded = []
+    image_requests = []
 
-    async def generate_image(image_prompt, profile):
+    async def generate_image(image_prompt, profile, creative_direction=None):
+        image_requests.append(
+            (image_prompt, creative_direction)
+        )
         return b"generated-image"
 
     async def apply_logo(**kwargs):
@@ -36,3 +40,35 @@ def test_footer_failure_keeps_generated_image_for_upload(monkeypatch):
 
     assert image_url == "https://example.com/generated.jpg"
     assert uploaded == [b"logo-branded-image"]
+    assert image_requests == [
+        ("A sample image", None)
+    ]
+
+
+def test_image_provider_prompt_forbids_generated_branding(monkeypatch):
+    from app.ai import event_fetcher
+
+    prompts = []
+
+    async def generate_image(full_prompt):
+        prompts.append(full_prompt)
+        return b"generated-image"
+
+    monkeypatch.setattr(event_fetcher, "IMAGE_PROVIDER", "pollinations")
+    monkeypatch.setattr(event_fetcher, "_generate_image_pollinations", generate_image)
+
+    result = asyncio.run(
+        event_fetcher.generate_post_image(
+            image_prompt=(
+                "A professional at a laptop with the company logo in the corner"
+            ),
+            profile={"industry": "technology", "tone": "professional"},
+        )
+    )
+
+    assert result == b"generated-image"
+    assert len(prompts) == 1
+    assert "Branding is applied separately after image generation" in prompts[0]
+    assert "Never generate or reproduce a logo" in prompts[0]
+    assert "even if requested in the image description" in prompts[0]
+    assert "Keep the top corners and bottom edge free of graphics" in prompts[0]

@@ -874,7 +874,10 @@ async def _generate_image_stability(full_prompt: str) -> bytes | None:
         return None
 
 
-async def generate_post_image(image_prompt: str, profile: dict) -> bytes:
+async def generate_post_image(
+    image_prompt: str,
+    profile: dict,
+) -> bytes:
     """
     Provider-agnostic image generation.
     Uses IMAGE_PROVIDER from .env:
@@ -898,11 +901,15 @@ async def generate_post_image(image_prompt: str, profile: dict) -> bytes:
         f"STRICT RULES: show ONLY what is described above. "
         f"Do NOT add unrelated objects, props, or people. "
         f"Do NOT add decorations or atmospheric effects. "
-        f"No text, no watermark, no logo, no signature. "
+        f"Branding is applied separately after image generation. "
+        f"Never generate or reproduce a logo, brand mark, brand name, text, "
+        f"watermark, signature, or signage, even if requested in the image "
+        f"description. Keep the top corners and bottom edge free of graphics; "
+        f"the app places its logo and footer there. "
         f"No blurry, no distorted, no cartoonish, no low quality."
     )
 
-    logger.info("Image provider: %s", IMAGE_PROVIDER)
+    logger.info("Image provider: %s | image_prompt_only=True", IMAGE_PROVIDER)
 
     if IMAGE_PROVIDER == "openai":
         return await _generate_image_openai(full_prompt)
@@ -950,7 +957,10 @@ def upload_generated_image(image_bytes: bytes) -> str:
 # MAIN — generate_media_url (branding pipeline)
 # ============================================================
 
-async def generate_media_url(image_prompt: str, profile: dict) -> str:
+async def generate_media_url(
+    image_prompt: str,
+    profile: dict,
+) -> str:
     """
     Generate image via configured provider and apply ALL branding:
       1. Logo
@@ -1777,6 +1787,7 @@ def generate_post_content_from_title(
     profile: dict,
     title: str,
     platform: str,
+    creative_direction: str | None = None,
 ) -> dict:
     title = (title or "").strip()
 
@@ -1799,6 +1810,18 @@ def generate_post_content_from_title(
     }
     min_caption_characters = 1000
     max_caption_characters = 2000
+    creative_direction = (creative_direction or "").strip()
+    creative_direction_instructions = (
+        f"""
+ USER-PROVIDED CREATIVE DIRECTION:
+ {creative_direction}
+  Use this only to lightly improve wording, tone, readability, and visual style
+  of both the caption and image prompt. Do not let it change the original
+  message, structure, facts, or intent.
+"""
+        if creative_direction
+        else ""
+    )
 
     prompt = f"""
  You are a professional social media content writer
@@ -1820,6 +1843,38 @@ def generate_post_content_from_title(
 
  USER-PROVIDED TOPIC:
  {title}
+{creative_direction_instructions}
+
+ ═══════════════════════════════════════════════════════════
+ STEP 0 — PRESERVE COMPLETE USER-PROVIDED COPY
+ ═══════════════════════════════════════════════════════════
+
+ First decide whether the topic is a short idea/title or already contains a
+ complete post/draft with multiple details, sections, bullets, or a call to
+ action.
+
+ If it is already a complete post/draft:
+ - Treat it as copy to polish, not a topic to rewrite.
+ - Preserve its original flow, section and bullet order, key phrasing, emojis,
+   facts, names, numbers, contact details, and call to action.
+ - Treat every supplied email address, date/time/deadline, experience
+   requirement, and application link/URL as locked text. Copy each one
+   character-for-character; do not reformat dates, change number ranges or
+   units, shorten URLs, or omit these details.
+ - Make only light edits for grammar, clarity, and readability. Apply the
+   creative direction subtly without changing the message or overall flow.
+ - Do not reorganize, summarize, remove details, add new sections, or invent
+   facts, claims, or calls to action.
+ - Before returning the caption, check that every locked detail from the
+   source is present exactly as supplied. If a style or length rule conflicts,
+   preserve the locked details and the original meaning.
+ - Keep its length close to the original; do not expand it just to meet the
+   general caption length target below.
+
+ If it is only a short idea/title, generate a complete post using the steps
+ below. Structure and length guidance below applies to short inputs, not to
+ complete user-provided drafts. When any later rule conflicts with preserving
+ a complete draft, follow this step.
 
  ═══════════════════════════════════════════════════════════
  STEP 1 — READ THE TITLE LIKE A HUMAN (SIGNAL DETECTION)
@@ -1829,16 +1884,16 @@ def generate_post_content_from_title(
  in the title. Treat each one as a fact to use — never to
  ignore and never to invent around:
 
- - Email address (copy it verbatim)
+ - Email address (copy it character-for-character)
  - Phone number (copy it verbatim)
- - Website / URL (copy it verbatim)
+ - Website / application URL (copy it character-for-character; do not shorten)
  - Company / brand name (use exactly as written)
  - Location / city / region (use exactly as written)
- - Experience required (e.g., "3 years", "5+ yrs")
+ - Experience required (copy the number, range, and unit exactly as written)
  - Skills (e.g., Python, React, Figma)
  - Responsibilities / duties
  - Salary / CTC / price / discount / percentage
- - Date / time / deadline
+ - Date / time / deadline (copy exactly; do not reformat or convert)
  - Festival (Diwali, Holi, Eid, Christmas, New Year, Onam,
    Pongal, Navratri, etc.)
  - Birthday / anniversary / milestone
@@ -1847,6 +1902,12 @@ def generate_post_content_from_title(
  - Event / webinar / workshop signals
  - Sale / offer signals
  - Company news signals
+
+ For every input, including short topics/titles, preserve each supplied email
+ address, date/time/deadline, experience number/range/unit, and application
+ link/URL character-for-character. Do not normalize, convert, or omit them.
+ Before finalizing, verify each appears exactly as supplied. This rule takes
+ priority over style and length guidance.
 
  Use each detected signal in the caption. Do not add facts
  the user did not provide.
@@ -1862,10 +1923,20 @@ def generate_post_content_from_title(
    it. Do NOT write "[email protected]" or "contact us at ...".
  - Copy emails, URLs, phone numbers, and locations verbatim
    from the title.
+ - Never output placeholders such as "[Your Brand]", "[Company]",
+   "[Name]", or "[insert ...]". If a name is missing, omit it.
+ - Do not invent company size, customer reach, markets served,
+   benefits, remote-work policy, tools, products, or growth claims.
+   Do not claim the company reaches millions unless the user said so.
+ - If the source has few details, write concise copy instead of
+   padding it with generic or assumed information.
 
  ═══════════════════════════════════════════════════════════
  STEP 3 — ADAPT TONE AND STRUCTURE TO THE SIGNAL
  ═══════════════════════════════════════════════════════════
+
+ Apply these structure suggestions to short topic/title inputs only. For a
+ complete user-provided post, preserve its existing structure and flow.
 
  - Festival → warm, celebratory, inclusive. Name the festival.
    Use 1–2 tasteful festive emojis (🪔 🎉 ✨). Wish the
@@ -1894,30 +1965,39 @@ def generate_post_content_from_title(
  STEP 4 — WRITE LIKE A HUMAN (ANTI-AI STYLE)
  ═══════════════════════════════════════════════════════════
 
- - BANNED openers: "In today's fast-paced world", "In today's
-   world", "We are thrilled to announce", "Excited to share",
-   "In the ever-evolving landscape", "Look no further",
-   "Without further ado", "Let's dive in".
- - Start with the concrete point. For a job post, start with
-   the role and company. For a festival, start with the wish.
- - Vary sentence length. Use short sentences for emphasis.
- - Use plain words. No "leverage", "synergy", "cutting-edge",
-   "game-changing", "unlock", "elevate", "seamless".
- - No emoji in every sentence. 1–3 emojis total, only where
-   they genuinely add warmth or clarity.
- - No emoji in the first word of the caption.
+ Apply these style rules when generating from a short topic/title. For a
+ complete draft, retain its existing voice and emojis unless the user
+ specifically asks to change them.
+
+ - Sound like a capable person at the company writing clearly to
+   prospective colleagues: warm, direct, and professional, not like
+   an advertisement or a motivational speech.
+ - Lead with the actual role or opportunity. Use plain, specific
+   language and natural sentence lengths.
+ - Avoid stock AI/recruiting phrases such as "passionate professionals
+   ready to make an impact", "fast-growing", "cutting-edge", "shape the
+   future together", "unlock your potential", and "we'd love to connect".
+   Do not replace them with similar clichés.
+ - Do not add a slogan, sweeping promise, or generic closing sentence.
+ - Use at most 1–2 relevant emojis for a professional hiring post. Do not
+   decorate every heading or bullet with an emoji.
+ - Use at most 3–5 specific, relevant hashtags for a professional hiring
+   post; do not pad the ending with broad or repetitive tags.
+ - Include only a supported application method. Do not invent a request to
+   DM, comment, or submit a portfolio unless the source says so.
 
  ═══════════════════════════════════════════════════════════
  STEP 5 — LENGTH AND CAPTION RULES
  ═══════════════════════════════════════════════════════════
 
- - Write between {min_caption_characters} and
-   {max_caption_characters} characters, counting spaces, line
-   breaks, emojis, and hashtags. Aim for 1,200–1,600.
- - Apply this range on every platform.
- - Develop the idea instead of repeating the title.
+ - For short topic/title inputs, write between {min_caption_characters} and
+   {max_caption_characters} characters, counting spaces, line breaks, emojis,
+   and hashtags. Aim for 1,200–1,600.
+ - For complete user-provided drafts, preserve their original length and do
+   not expand them to meet the general range.
+ - Develop short ideas instead of repeating the title.
  - Every sentence must carry information. No filler.
- - Use a scannable structure: attention-grabbing opening,
+ - For short inputs, use a scannable structure: attention-grabbing opening,
    clear explanatory paragraphs, headings/bullets when there
    are multiple useful details, a clear CTA, and hashtags on
    the final line.
@@ -1931,7 +2011,14 @@ def generate_post_content_from_title(
  - Match the detected signal (festival → festive scene;
    job post → workplace / role scene; tech → screen / device
    scene; product → product scene).
- - Do NOT add text, words, logos, watermarks, or signage.
+ - Creative direction may affect visual style only. Do not use it to add
+   logos, brand marks, brand names, words, watermarks, or signage.
+ - Branding is applied separately after image generation. Never depict a logo
+   or brand mark in the generated image, even if requested by the topic or
+   creative direction.
+ - Keep the top corners and bottom edge free of graphics; the app places its
+   configured logo and footer there.
+ - Do NOT add text, words, watermarks, or signage.
  - Do NOT add mood, props, or people not implied by the topic.
  - No religious, political, or violent imagery.
  - Example: "Python" → code on a laptop screen.
@@ -1989,7 +2076,8 @@ def generate_post_content_from_title(
  and hashtags. Aim for 1,200-1,600 characters. If it is too short, add relevant
  explanation and useful context; if it is too long, tighten it without losing
  useful details. Do not add filler or invent facts. Keep the requested topic,
- platform tone, and image_prompt unchanged. Return only the required JSON.
+ creative direction, platform tone, and image_prompt unchanged. Return only the
+ required JSON.
 """
         else:
             raise ValueError(

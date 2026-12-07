@@ -255,7 +255,7 @@ def test_hr_approval_escalates_to_admin_and_admin_approval_releases_due_post(
     assert "token=admin-token" in final_admin_email["approve_url"]
     assert "token=admin-token" in final_admin_email["reject_url"]
     assert final_admin_email["scheduled_at"] == (
-        "December 01, 2026 at 06:56 PM IST (01:26 PM UTC)"
+        "December 01, 2026 at 06:56 PM IST"
     )
     assert publish_calls == []
 

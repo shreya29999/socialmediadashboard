@@ -6,62 +6,15 @@ import pytest
 
 UTC = timezone.utc
 SCHEDULED_AT = datetime(2026, 12, 3, 9, 42, tzinfo=UTC)
-IST_LABEL = "December 03, 2026 at 03:12 PM IST (09:42 AM UTC)"
+IST_LABEL = "December 03, 2026 at 03:12 PM IST"
 
 
-def test_schedule_label_prioritizes_admin_timezone_and_includes_post_timezone():
+def test_admin_schedule_label_uses_kolkata_time_without_utc():
     from app.core.utils import build_schedule_label
 
-    assert build_schedule_label(
-        SCHEDULED_AT,
-        "Asia/Kolkata",
-        "UTC",
-        "Europe/London",
-    ) == (
-        "December 03, 2026 at 09:42 AM GMT (09:42 AM UTC) · "
-        f"Post timezone: {IST_LABEL}"
-    )
-    assert build_schedule_label(
-        SCHEDULED_AT,
-        "Asia/Kolkata",
-        "UTC",
-        "UTC",
-    ) == (
-        "December 03, 2026 at 09:42 AM UTC (09:42 AM UTC) · "
-        f"Post timezone: {IST_LABEL}"
-    )
-    assert build_schedule_label(
-        SCHEDULED_AT,
-        "Asia/Kolkata",
-        "UTC",
-        "Asia/Kolkata",
-    ) == IST_LABEL
-    assert build_schedule_label(
-        SCHEDULED_AT,
-        "Asia/Kolkata",
-        "UTC",
-        "invalid/timezone",
-    ) == IST_LABEL
-
-
-def test_schedule_label_falls_back_to_owner_timezone_then_utc():
-    from app.core.utils import build_schedule_label
-
-    assert build_schedule_label(
-        SCHEDULED_AT,
-        None,
-        "Asia/Kolkata",
-    ) == IST_LABEL
-    assert build_schedule_label(
-        SCHEDULED_AT,
-        None,
-        None,
-    ) == "December 03, 2026 at 09:42 AM UTC (09:42 AM UTC)"
-    assert build_schedule_label(
-        SCHEDULED_AT,
-        "invalid/timezone",
-        "Asia/Kolkata",
-    ) == "December 03, 2026 at 09:42 AM UTC (09:42 AM UTC)"
+    label = build_schedule_label(SCHEDULED_AT)
+    assert label == IST_LABEL
+    assert "UTC" not in label
 
 
 def test_confirmation_task_uses_post_timezone_for_admin_review(monkeypatch):

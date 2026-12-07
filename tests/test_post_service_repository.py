@@ -31,12 +31,19 @@ def test_generate_and_store_uses_repository_layer(monkeypatch):
         }
         return {"id": 77}
 
-    def fake_content(profile, title, platform):
-        calls["content"] = {"title": title, "platform": platform}
+    def fake_content(profile, title, platform, creative_direction=None):
+        calls["content"] = {
+            "title": title,
+            "platform": platform,
+            "creative_direction": creative_direction,
+        }
         return {"caption": "Test caption", "image_prompt": "Test prompt"}
 
     async def fake_media(image_prompt, profile):
-        calls["media"] = {"prompt": image_prompt, "profile": profile["brand_name"]}
+        calls["media"] = {
+            "prompt": image_prompt,
+            "profile": profile["brand_name"],
+        }
         return "https://example.com/image.png"
 
     monkeypatch.setattr("app.services.post_service.get_user_profile", fake_profile)
@@ -52,12 +59,17 @@ def test_generate_and_store_uses_repository_layer(monkeypatch):
             user_id=2,
             title="Launch update",
             platforms=["linkedin"],
+            creative_direction="Use a friendly, approachable voice.",
             generate_image=True,
             scheduled_at=datetime(2026, 1, 10, 15, 0, tzinfo=timezone.utc),
         )
     )
 
     assert calls["profile"] == 2
+    assert calls["content"]["creative_direction"] == (
+        "Use a friendly, approachable voice."
+    )
+    assert calls["media"] == {"prompt": "Test prompt", "profile": "Acme"}
     assert calls["template"]["user_id"] == 2
     assert calls["post"]["template_id"] == 11
     assert calls["post"]["scheduled_at"] is None

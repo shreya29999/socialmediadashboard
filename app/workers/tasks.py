@@ -162,12 +162,15 @@ def generate_post_task(
     generate_image: bool = True,
     scheduled_at: str | None = None,
     existing_post_id: int | None = None,
+    creative_direction: str | None = None,
 ):
     logger.info(
-        "Starting async post generation | user_id=%s | title=%s | platforms=%s",
+        "Starting async post generation | user_id=%s | title=%s | "
+        "platforms=%s | creative_direction_provided=%s",
         user_id,
         title,
         platforms,
+        bool(creative_direction),
     )
 
     try:
@@ -180,6 +183,7 @@ def generate_post_task(
             PostService.generate_and_store(
                 user_id=user_id,
                 title=title,
+                creative_direction=creative_direction,
                 platforms=platforms,
                 generate_image=generate_image,
                 scheduled_at=parsed_scheduled_at,
@@ -228,7 +232,8 @@ def send_confirmation_task():
             reject_url = f"{BASE_URL}/approvals/{post['id']}/hr-reject?token={raw_token}"
             scheduled_at = format_schedule_for_email(
                 post["scheduled_at"],
-                post.get("timezone") or (owner or {}).get("timezone") or "UTC",
+                "Asia/Kolkata",
+                include_utc=False,
             )
             confirmation_email_sent = send_confirmation_email(
                 to_email=owner["email"],
@@ -251,9 +256,6 @@ def send_confirmation_task():
                 if admin:
                     admin_scheduled_at = build_schedule_label(
                         post["scheduled_at"],
-                        post.get("timezone"),
-                        (owner or {}).get("timezone"),
-                        admin.get("timezone"),
                     )
                     logger.info(
                         "Sending admin review mail | post_id=%s | timezone=%s | admin_timezone=%s | label=%s",
@@ -337,9 +339,6 @@ def escalate_to_admin(post_id: int, hr_status: str, hr_reason: str = None):
         update_post_status(post_id, "awaiting_admin_approval")
         scheduled_at = build_schedule_label(
             post["scheduled_at"],
-            post.get("timezone"),
-            user.get("timezone"),
-            admin.get("timezone"),
         )
         logger.info(
             "Sending admin approval mail | post_id=%s | timezone=%s | admin_timezone=%s | label=%s",

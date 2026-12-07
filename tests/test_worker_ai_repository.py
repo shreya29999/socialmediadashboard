@@ -39,12 +39,15 @@ def test_generate_ai_posts_task_uses_repository_for_duplicate_and_creation(monke
     assert calls["create"]["content_text"] == "A useful update"
 
 
-def test_generate_post_task_does_not_submit_generated_draft(monkeypatch):
+def test_generate_post_task_does_not_submit_generated_draft(monkeypatch, caplog):
     from app.workers import tasks
 
-    calls = []
+    caplog.set_level("INFO")
+    calls = {}
+    confirmation_calls = []
 
     async def generate_and_store(**kwargs):
+        calls.update(kwargs)
         return {
             "post_id": 91,
             "status": "draft",
@@ -59,16 +62,22 @@ def test_generate_post_task_does_not_submit_generated_draft(monkeypatch):
     monkeypatch.setattr(
         tasks.send_confirmation_task,
         "delay",
-        lambda: calls.append("confirmation"),
+        lambda: confirmation_calls.append("confirmation"),
     )
 
     result = tasks.generate_post_task.run(
         user_id=4,
         title="Launch update",
         platforms=["linkedin"],
+        creative_direction="Make it approachable and human.",
         generate_image=False,
     )
 
     assert result["status"] == "draft"
     assert result["scheduled_at"] is None
-    assert calls == []
+    assert calls["creative_direction"] == "Make it approachable and human."
+    assert confirmation_calls == []
+    assert any(
+        "creative_direction_provided=True" in record.message
+        for record in caplog.records
+    )

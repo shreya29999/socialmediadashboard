@@ -392,6 +392,7 @@ async def generate_ai_post(
 ):
     user_id = current_user["user_id"]
     title = (req.title or "").strip()
+    creative_direction = (req.creative_direction or "").strip() or None
     platforms = [platform.value for platform in req.platforms or []]
 
     if req.post_id is not None:
@@ -436,6 +437,7 @@ async def generate_ai_post(
         task = generate_post_task.delay(
             user_id=user_id,
             title=title,
+            creative_direction=creative_direction,
             platforms=platforms,
             generate_image=req.generate_image,
             existing_post_id=req.post_id,
@@ -448,9 +450,11 @@ async def generate_ai_post(
         
 
         logger.info(
-            "AI post generation queued | user_id=%s | task_id=%s",
+            "AI post generation queued | user_id=%s | task_id=%s | "
+            "creative_direction_provided=%s",
             user_id,
             task.id,
+            bool(creative_direction),
         )
 
         return {
@@ -1070,7 +1074,8 @@ def repost(
 
     scheduled_str = format_schedule_for_email(
         start_local,
-        schedule_timezone or owner.get("timezone") or "UTC",
+        "Asia/Kolkata",
+        include_utc=False,
     )
 
     send_confirmation_email(
@@ -1089,9 +1094,6 @@ def repost(
             from app.services.email import send_admin_approval_email
             admin_scheduled_str = build_schedule_label(
                 start_local,
-                schedule_timezone,
-                owner.get("timezone"),
-                admin.get("timezone"),
             )
             logger.info(
                 "Sending repost admin review mail | post_id=%s | timezone=%s | admin_timezone=%s | label=%s",
