@@ -79,12 +79,30 @@ def update_admin_approval(post_id: int, status: str, reason: str | None = None):
 def get_posts_awaiting_admin_approval(admin_id: int | None = None):
     with SessionLocal() as db:
         stmt = (
-            select(ScheduledPost, PostTemplate.content_text, PostTemplate.media_url, PostTemplate.platforms, PostTemplate.user_id, User.email, UserProfile.brand_name, UserProfile.persona, PostApprovalStage.hr_status, PostApprovalStage.admin_status)
+            select(
+                ScheduledPost,
+                PostTemplate.content_text,
+                PostTemplate.media_url,
+                PostTemplate.platforms,
+                PostTemplate.user_id,
+                User.email,
+                UserProfile.brand_name,
+                UserProfile.persona,
+                PostApprovalStage.hr_status,
+                PostApprovalStage.hr_rejection_reason,
+                PostApprovalStage.admin_status,
+                PostTemplate.generation_title,
+            )
             .join(PostTemplate, ScheduledPost.template_id == PostTemplate.id)
             .join(User, PostTemplate.user_id == User.id)
             .outerjoin(UserProfile, UserProfile.user_id == User.id)
             .join(PostApprovalStage, PostApprovalStage.scheduled_post_id == ScheduledPost.id)
-            .where(ScheduledPost.status == "awaiting_admin_approval", PostApprovalStage.admin_status == "pending")
+            .where(
+                ScheduledPost.status.in_(
+                    ("awaiting_hr_approval", "awaiting_admin_approval")
+                ),
+                PostApprovalStage.admin_status == "pending",
+            )
             .order_by(ScheduledPost.scheduled_at.asc())
         )
         if admin_id is not None:
@@ -107,9 +125,60 @@ def get_posts_awaiting_admin_approval(admin_id: int | None = None):
                 "brand_name": row[6],
                 "persona": row[7],
                 "hr_status": row[8],
-                "admin_status": row[9],
+                "hr_rejection_reason": row[9],
+                "admin_status": row[10],
+                "can_admin_decide": post.status == "awaiting_admin_approval",
+                "title": row[11],
+                "ai_generated": post.ai_generated,
+                "trigger_type": post.trigger_type,
+                "trigger_name": post.trigger_name,
             })
         return result
+
+
+def get_posts_awaiting_hr_approval(user_id: int):
+    with SessionLocal() as db:
+        stmt = (
+            select(
+                ScheduledPost,
+                PostTemplate.content_text,
+                PostTemplate.media_url,
+                PostTemplate.platforms,
+                PostApprovalStage.hr_status,
+                PostTemplate.generation_title,
+            )
+            .join(PostTemplate, ScheduledPost.template_id == PostTemplate.id)
+            .join(
+                PostApprovalStage,
+                PostApprovalStage.scheduled_post_id == ScheduledPost.id,
+            )
+            .where(
+                PostTemplate.user_id == user_id,
+                ScheduledPost.status == "awaiting_hr_approval",
+                PostApprovalStage.hr_status == "pending",
+            )
+            .order_by(ScheduledPost.scheduled_at.asc())
+        )
+
+        rows = db.execute(stmt).all()
+        return [
+            {
+                "id": row[0].id,
+                "template_id": row[0].template_id,
+                "user_id": user_id,
+                "status": row[0].status,
+                "scheduled_at": row[0].scheduled_at,
+                "content_text": row[1],
+                "media_url": row[2],
+                "platforms": row[3],
+                "hr_status": row[4],
+                "title": row[5],
+                "ai_generated": row[0].ai_generated,
+                "trigger_type": row[0].trigger_type,
+                "trigger_name": row[0].trigger_name,
+            }
+            for row in rows
+        ]
 
 
 def admin_final_approve(post_id: int):

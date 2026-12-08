@@ -1,5 +1,6 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
+from app.api.dependencies import get_current_user
 from app.core.utils import verify_confirmation_token
 
 from app.repositories.post_repository import (
@@ -11,10 +12,11 @@ from app.core.utils import utc_datetime_to_isoformat
 from app.repositories.approval_repository import (
     admin_final_approve,
     admin_final_reject,
+    get_posts_awaiting_hr_approval,
     update_hr_approval,
 )
 
-from app.schemas.auth import RejectRequest
+from app.schemas.auth import DashboardRejectRequest, RejectRequest
 
 from app.workers.tasks import escalate_to_admin
 
@@ -23,6 +25,76 @@ router = APIRouter(
     prefix="/approvals",
     tags=["Approvals"],
 )
+
+
+@router.get("/hr/pending")
+def hr_get_pending(
+    current_user: dict = Depends(get_current_user),
+):
+    posts = get_posts_awaiting_hr_approval(current_user["user_id"])
+    return {
+        "pending": posts,
+        "count": len(posts),
+    }
+
+
+@router.post("/hr/{post_id}/approve")
+def hr_approve_dashboard(
+    post_id: int,
+    current_user: dict = Depends(get_current_user),
+):
+    post = get_post_by_id(post_id)
+
+    if not post:
+        raise HTTPException(status_code=404, detail="Post not found")
+    if post["user_id"] != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not your post")
+    if post["status"] != "awaiting_hr_approval":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Post is not awaiting HR approval. Current status: {post['status']}",
+        )
+
+    mark_token_used(post_id)
+    update_hr_approval(post_id, "approved")
+    escalate_to_admin(post_id, "approved")
+
+    return {
+        "message": "HR approved. Post is now waiting for admin final approval.",
+        "post_id": post_id,
+    }
+
+
+@router.post("/hr/{post_id}/reject")
+def hr_reject_dashboard(
+    post_id: int,
+    req: DashboardRejectRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    post = get_post_by_id(post_id)
+
+    if not post:
+        raise HTTPException(status_code=404, detail="Post not found")
+    if post["user_id"] != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not your post")
+    if post["status"] != "awaiting_hr_approval":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Post is not awaiting HR approval. Current status: {post['status']}",
+        )
+    reason = req.reason.strip()
+    if not reason:
+        raise HTTPException(status_code=422, detail="A rejection reason is required")
+
+    mark_token_used(post_id)
+    update_hr_approval(post_id, "rejected", reason)
+    escalate_to_admin(post_id, "rejected", reason)
+
+    return {
+        "message": "HR rejected the post.",
+        "post_id": post_id,
+        "reason": reason,
+    }
 
 
 # ============================================================

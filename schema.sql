@@ -306,6 +306,7 @@ CREATE TABLE public.scheduled_posts (
     token_used boolean DEFAULT false NOT NULL,
     superadmin_token_used boolean DEFAULT false NOT NULL,
     status character varying(50) DEFAULT 'scheduled'::character varying NOT NULL,
+    regeneration_count integer DEFAULT 0 NOT NULL,
     approved_at timestamp without time zone,
     rejection_reason text,
     ai_generated boolean DEFAULT false NOT NULL,

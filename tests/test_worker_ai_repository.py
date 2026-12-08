@@ -70,12 +70,14 @@ def test_generate_post_task_does_not_submit_generated_draft(monkeypatch, caplog)
         title="Launch update",
         platforms=["linkedin"],
         creative_direction="Make it approachable and human.",
+        regeneration_feedback="Make the opening more direct.",
         generate_image=False,
     )
 
     assert result["status"] == "draft"
     assert result["scheduled_at"] is None
     assert calls["creative_direction"] == "Make it approachable and human."
+    assert calls["regeneration_feedback"] == "Make the opening more direct."
     assert confirmation_calls == []
     assert any(
         "creative_direction_provided=True" in record.message

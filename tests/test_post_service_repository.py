@@ -31,11 +31,18 @@ def test_generate_and_store_uses_repository_layer(monkeypatch):
         }
         return {"id": 77}
 
-    def fake_content(profile, title, platform, creative_direction=None):
+    def fake_content(
+        profile,
+        title,
+        platform,
+        creative_direction=None,
+        regeneration_feedback=None,
+    ):
         calls["content"] = {
             "title": title,
             "platform": platform,
             "creative_direction": creative_direction,
+            "regeneration_feedback": regeneration_feedback,
         }
         return {"caption": "Test caption", "image_prompt": "Test prompt"}
 
@@ -69,6 +76,7 @@ def test_generate_and_store_uses_repository_layer(monkeypatch):
     assert calls["content"]["creative_direction"] == (
         "Use a friendly, approachable voice."
     )
+    assert calls["content"]["regeneration_feedback"] is None
     assert calls["media"] == {"prompt": "Test prompt", "profile": "Acme"}
     assert calls["template"]["user_id"] == 2
     assert calls["post"]["template_id"] == 11
@@ -103,11 +111,19 @@ def test_regeneration_uses_current_caption_as_generation_source(monkeypatch):
             "generation_title": "Python Developer",
             "content_text": source_caption,
             "media_url": None,
+            "regeneration_count": 1,
         },
     )
 
-    def generate_content(profile, title, platform, creative_direction=None):
+    def generate_content(
+        profile,
+        title,
+        platform,
+        creative_direction=None,
+        regeneration_feedback=None,
+    ):
         calls["generation_source"] = title
+        calls["regeneration_feedback"] = regeneration_feedback
         return {
             "caption": source_caption,
             "image_prompt": "A Python developer working at a laptop.",
@@ -115,6 +131,7 @@ def test_regeneration_uses_current_caption_as_generation_source(monkeypatch):
 
     def update_existing_post(post_id, **kwargs):
         calls["update"] = {"post_id": post_id, **kwargs}
+        return {"regeneration_count": 2}
 
     monkeypatch.setattr(
         "app.services.post_service.generate_post_content_from_title",
@@ -134,10 +151,14 @@ def test_regeneration_uses_current_caption_as_generation_source(monkeypatch):
             platforms=["linkedin"],
             generate_image=False,
             existing_post_id=77,
+            regeneration_feedback="Make the opening more direct.",
         )
     )
 
     assert calls["generation_source"] == source_caption
+    assert calls["regeneration_feedback"] == "Make the opening more direct."
     assert calls["update"]["content_text"] == source_caption
     assert calls["update"]["generation_title"] == "Python Developer"
+    assert calls["update"]["increment_regeneration_count"] is True
+    assert result["regeneration_count"] == 2
     assert result["title"] == "Python Developer"

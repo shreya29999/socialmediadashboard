@@ -22,6 +22,7 @@ class PostService:
         scheduled_at: Optional[datetime] = None,
         existing_post_id: Optional[int] = None,
         creative_direction: Optional[str] = None,
+        regeneration_feedback: Optional[str] = None,
     ):
         logger.info(
             "Starting AI post generation | user_id=%s | title=%s | platform=%s",
@@ -51,6 +52,11 @@ class PostService:
             title=generation_source,
             platform=platforms[0],
             creative_direction=(creative_direction or "").strip() or None,
+            regeneration_feedback=(
+                (regeneration_feedback or "").strip() or None
+                if existing_post_id is not None
+                else None
+            ),
         )
         caption = (content.get("caption") or "").strip()
         image_prompt = (content.get("image_prompt") or "").strip()
@@ -92,12 +98,15 @@ class PostService:
             )
 
         if existing_post_id is not None:
-            update_post(
+            updated_post = update_post(
                 existing_post_id,
                 content_text=caption,
                 generation_title=generation_title,
+                increment_regeneration_count=True,
                 **({"media_url": image_url} if image_url else {}),
             )
+            if not updated_post:
+                raise RuntimeError("The draft could not be updated after regeneration.")
             return {
                 "post_id": existing_post_id,
                 "title": generation_title,
@@ -106,6 +115,7 @@ class PostService:
                 "image_prompt": image_prompt,
                 "image_url": image_url or existing_post.get("media_url"),
                 "status": "draft",
+                "regeneration_count": updated_post["regeneration_count"],
                 "scheduled_at": None,
             }
 
@@ -154,6 +164,7 @@ class PostService:
             "image_prompt": image_prompt,
             "image_url": image_url,
             "status": "draft",
+            "regeneration_count": 0,
             "scheduled_at": None,
         }
               

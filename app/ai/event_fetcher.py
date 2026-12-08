@@ -1788,6 +1788,7 @@ def generate_post_content_from_title(
     title: str,
     platform: str,
     creative_direction: str | None = None,
+    regeneration_feedback: str | None = None,
 ) -> dict:
     title = (title or "").strip()
 
@@ -1811,6 +1812,7 @@ def generate_post_content_from_title(
     min_caption_characters = 1000
     max_caption_characters = 2000
     creative_direction = (creative_direction or "").strip()
+    regeneration_feedback = (regeneration_feedback or "").strip()
     creative_direction_instructions = (
         f"""
  USER-PROVIDED CREATIVE DIRECTION:
@@ -1820,6 +1822,18 @@ def generate_post_content_from_title(
   message, structure, facts, or intent.
 """
         if creative_direction
+        else ""
+    )
+    regeneration_feedback_instructions = (
+        f"""
+ USER FEEDBACK FOR THIS REGENERATION:
+ {regeneration_feedback}
+ Apply this feedback directly to the current draft. Address the suggestions
+ in the caption and image prompt where relevant. Keep all existing settings
+ and platform requirements, and do not invent facts or change locked details
+ from the current draft.
+"""
+        if regeneration_feedback
         else ""
     )
 
@@ -1844,6 +1858,7 @@ def generate_post_content_from_title(
  USER-PROVIDED TOPIC:
  {title}
 {creative_direction_instructions}
+{regeneration_feedback_instructions}
 
  ═══════════════════════════════════════════════════════════
  STEP 0 — PRESERVE COMPLETE USER-PROVIDED COPY

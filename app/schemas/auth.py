@@ -1,6 +1,6 @@
 from typing import Literal, Optional
 from enum import Enum
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 class UserRole(str, Enum):
     USER = "user"
@@ -23,3 +23,7 @@ class LoginRequest(BaseModel):
 class RejectRequest(BaseModel):
     token  : str
     reason : Optional[str] = None
+
+
+class DashboardRejectRequest(BaseModel):
+    reason: str = Field(min_length=1)

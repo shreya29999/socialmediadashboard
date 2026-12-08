@@ -1,4 +1,5 @@
 import smtplib
+from html import escape as escape_html
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
@@ -14,6 +15,11 @@ def _format_platforms(platforms) -> str:
         elif platform:
             flattened.append(str(platform).upper())
     return " + ".join(flattened)
+
+
+def _subject_for_post(title: str | None, fallback: str) -> str:
+    subject = " ".join((title or "").split())
+    return subject or fallback
 from dotenv import load_dotenv
 import os
 
@@ -53,42 +59,42 @@ def send_confirmation_email(
     approve_url: str,
     reject_url: str,
     post_url: str = "",
+    title: str | None = None,
 ):    
     platforms_text = _format_platforms(platforms)
+    safe_title = escape_html(title.strip()) if title and title.strip() else "Post approval required"
+    safe_scheduled_at = escape_html(scheduled_at)
+    safe_platforms = escape_html(platforms_text)
     html_body = f"""
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
-        <h2 style="color: #2c3e50;">⏰ Your post is ready to go live</h2>
-        <p>Your scheduled post needs your approval before publishing. Review the full post in the dashboard:</p>
-        {f'<p><a href="{post_url}">View this post</a></p>' if post_url else ''}
-        <div style="background: #f4f4f4; padding: 15px; border-radius: 8px; margin: 20px 0;">
-            <p><strong>📝 Content:</strong> {post_content}</p>
-            <p><strong>📱 Platforms:</strong> {platforms_text}</p>
-            <p><strong>🕐 Scheduled:</strong> {scheduled_at}</p>
-        </div>
-        <p>Click below to approve or cancel this post:</p>
-        <div style="margin: 30px 0;">
-            <a href="{approve_url}"
-               style="background: #27ae60; color: white; padding: 12px 24px;
-                      text-decoration: none; border-radius: 6px; margin-right: 15px;">
-               ✅ APPROVE & PUBLISH
+        <h2 style="color: #2c3e50;">Post awaiting your approval</h2>
+        <p><strong>{safe_title}</strong></p>
+        <p><strong>Scheduled:</strong> {safe_scheduled_at}<br>
+           <strong>Platforms:</strong> {safe_platforms}</p>
+        {f'<p><a href="{escape_html(post_url, quote=True)}">View post in dashboard</a></p>' if post_url else ''}
+        <p>Choose an action:</p>
+        <p style="margin: 20px 0;">
+            <a href="{escape_html(approve_url, quote=True)}"
+               style="background: #27ae60; color: white; padding: 10px 18px;
+                      text-decoration: none; border-radius: 6px; margin-right: 10px;">
+               Approve
             </a>
-            <a href="{reject_url}"
-               style="background: #e74c3c; color: white; padding: 12px 24px;
+            <a href="{escape_html(reject_url, quote=True)}"
+               style="background: #e74c3c; color: white; padding: 10px 18px;
                       text-decoration: none; border-radius: 6px;">
-               ❌ CANCEL POST
+               Reject
             </a>
-        </div>
-        <p style="color: #e74c3c; font-size: 13px;">
-            ⚠️ This confirmation expires at scheduled time.
-            If no action is taken, post will be automatically cancelled.
         </p>
-
+        <p style="color: #666; font-size: 13px;">Approval expires at the scheduled time.</p>
     </div>
     """
 
     return send_email(
         to_email=to_email,
-        subject=f"✅ Confirm your post for {scheduled_at}",
+        subject=_subject_for_post(
+            title,
+            f"✅ Confirm your post for {scheduled_at}",
+        ),
         html_body=html_body
     )
 
@@ -193,45 +199,50 @@ def send_admin_approval_email(
     brand_name: str = "",
     post_url: str = "",
     decision_ready: bool = True,
+    title: str | None = None,
 ):
     platforms_text = _format_platforms(platforms)
-    hr_decision_html = (
-        f"""<div style="background:#edf7e6;border-left:4px solid #2f6b10;padding:10px 14px;border-radius:6px;margin:12px 0;">
-            <strong>✅ HR Approved</strong> — ready for your review
-        </div>"""
-        if hr_status == "approved"
-        else
-        f"""<div style="background:#fde8e8;border-left:4px solid #991b1b;padding:10px 14px;border-radius:6px;margin:12px 0;">
-            <strong>❌ HR Rejected</strong>{f" — Reason: {hr_reason}" if hr_reason else ""}
-            <br><small style="color:#666;">You can still approve this post to override HR's decision.</small>
-        </div>"""
-    )
+    safe_title = escape_html(title.strip()) if title and title.strip() else "Post awaiting review"
+    safe_scheduled_at = escape_html(scheduled_at)
+    safe_platforms = escape_html(platforms_text)
+    safe_user_email = escape_html(user_email)
+    safe_brand_name = escape_html(brand_name)
+    if hr_status == "approved":
+        hr_decision_html = "<p><strong>HR status:</strong> Approved.</p>"
+    elif hr_status == "rejected":
+        reason_html = f" — {escape_html(hr_reason)}" if hr_reason else ""
+        hr_decision_html = (
+            f"<p><strong>HR status:</strong> Rejected{reason_html}. "
+            "You may still make the final decision.</p>"
+        )
+    else:
+        hr_decision_html = "<p><strong>HR status:</strong> Pending review.</p>"
     decision_actions = (
-        f'''<p>As Admin, your decision is final regardless of HR's action:</p>
-        <div style="margin:30px 0;">
-          <a href="{approve_url}" style="background:#27ae60;color:white;padding:12px 24px;text-decoration:none;border-radius:6px;margin-right:15px;">✅ APPROVE &amp; PUBLISH</a>
-          <a href="{reject_url}" style="background:#e74c3c;color:white;padding:12px 24px;text-decoration:none;border-radius:6px;">❌ REJECT POST</a>
-        </div>'''
+        f'''<p>
+          <a href="{escape_html(approve_url, quote=True)}" style="background:#27ae60;color:white;padding:10px 18px;text-decoration:none;border-radius:6px;margin-right:10px;">Approve</a>
+          <a href="{escape_html(reject_url, quote=True)}" style="background:#e74c3c;color:white;padding:10px 18px;text-decoration:none;border-radius:6px;">Reject</a>
+        </p>'''
         if decision_ready else
-        "<p>This is an early review copy. HR approval is pending; you will receive decision links after HR reviews the post.</p>"
+        "<p>Waiting for HR review. Decision links will be sent when the post is ready for your approval.</p>"
     )
     html_body = f"""
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
-        <h2 style="color: #2c3e50;">🔍 Admin Review Required</h2>
-        <p>A post from <strong>{user_email}</strong>{f' ({brand_name})' if brand_name else ''} needs your final approval.</p>
-        {f'<p><a href="{post_url}">View this post in the dashboard</a></p>' if post_url else ''}
+        <h2 style="color: #2c3e50;">Admin review</h2>
+        <p><strong>{safe_title}</strong></p>
+        <p>Submitted by <strong>{safe_user_email}</strong>{f' ({safe_brand_name})' if brand_name else ''}.</p>
+        {f'<p><a href="{escape_html(post_url, quote=True)}">View post in dashboard</a></p>' if post_url else ''}
         {hr_decision_html}
-        <div style="background: #f4f4f4; padding: 15px; border-radius: 8px; margin: 20px 0;">
-            <p><strong>📝 Content:</strong> {post_content}</p>
-            <p><strong>📱 Platforms:</strong> {platforms_text}</p>
-            <p><strong>🕐 Scheduled:</strong> {scheduled_at}</p>
-        </div>
+        <p><strong>Scheduled:</strong> {safe_scheduled_at}<br>
+           <strong>Platforms:</strong> {safe_platforms}</p>
         {decision_actions}
     </div>
     """
     return send_email(
         to_email=to_email,
-        subject=f"🔍 Admin Review: Post for {scheduled_at}",
+        subject=_subject_for_post(
+            title,
+            f"🔍 Admin Review: Post for {scheduled_at}",
+        ),
         html_body=html_body
     )
 
@@ -240,27 +251,30 @@ def send_hr_decision_notify_email(
     to_email: str,
     post_content: str,
     hr_status: str,
-    reason: str = None
+    reason: str = None,
+    title: str | None = None,
+    post_url: str = "",
 ):
     if hr_status == "approved":
-        msg = "HR has <strong>approved</strong> your post ✅ It's now with your Admin for final review."
+        msg = "HR approved your post. It is now with your Admin for final review."
         color = "#27ae60"
     else:
-        msg = f"HR has <strong>rejected</strong> your post ❌{f' Reason: {reason}' if reason else ''} It has been escalated to your Admin for final review."
+        msg = f"HR rejected your post. It has been sent to your Admin for final review.{f' Reason: {escape_html(reason)}' if reason else ''}"
         color = "#e74c3c"
 
+    safe_title = escape_html(title.strip()) if title and title.strip() else "Post review update"
     html_body = f"""
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
-        <h2 style="color: {color};">📋 Post Review Update</h2>
+        <h2 style="color: {color};">{safe_title}</h2>
         <p>{msg}</p>
-        <div style="background: #f4f4f4; padding: 15px; border-radius: 8px; margin: 20px 0;">
-            <p><strong>📝 Content:</strong> {post_content}</p>
-        </div>
-        <p style="color: #666; font-size: 13px;">You'll receive another notification once your Admin makes the final decision.</p>
+        {f'<p><a href="{escape_html(post_url, quote=True)}">View post in dashboard</a></p>' if post_url else ''}
     </div>
     """
     return send_email(
         to_email=to_email,
-        subject="📋 Your post has been reviewed by HR",
+        subject=_subject_for_post(
+            title,
+            "📋 Your post has been reviewed by HR",
+        ),
         html_body=html_body
     )

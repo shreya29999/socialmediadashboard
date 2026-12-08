@@ -2,6 +2,7 @@ import httpx
 from fastapi import APIRouter, Depends
 from fastapi import HTTPException
 from app.repositories.social_account_repository import (
+    delete_social_account,
     get_brand_social_accounts,
 )
 from app.repositories.brand_repository import get_brand_by_id
@@ -9,6 +10,34 @@ from app.api.dependencies import get_current_user
 from app.repositories.social_account_repository import get_social_account
 
 router = APIRouter(prefix="/platforms", tags=["Social Accounts"])
+
+
+@router.delete("/accounts/{account_id}")
+def disconnect_platform_account(
+    account_id: int,
+    current_user: dict = Depends(get_current_user),
+):
+    account = delete_social_account(
+        account_id=account_id,
+        user_id=current_user["user_id"],
+    )
+    if not account:
+        raise HTTPException(
+            status_code=404,
+            detail="Social account not found",
+        )
+
+    platform_name = {
+        "facebook": "Facebook",
+        "instagram": "Instagram",
+        "linkedin": "LinkedIn",
+    }.get(account["platform"], account["platform"].title())
+
+    return {
+        "message": f"{platform_name} account disconnected",
+        "account_id": account["id"],
+        "platform": account["platform"],
+    }
 
 
 @router.get("/status")
@@ -37,13 +66,14 @@ async def platform_accounts(current_user: dict = Depends(get_current_user)):
                 )
                 data = resp.json()
                 accounts["facebook"] = {
+                    "id"         : fb_account["id"],
                     "connected"  : True,
                     "page_id"    : fb_account["page_id"],
                     "name"       : data.get("name", "Facebook Page"),
                     "followers"  : data.get("fan_count", 0)
                 }
         except Exception:
-            accounts["facebook"] = {"connected": True, "page_id": fb_account["page_id"], "name": "Facebook Page", "followers": 0}
+            accounts["facebook"] = {"id": fb_account["id"], "connected": True, "page_id": fb_account["page_id"], "name": "Facebook Page", "followers": 0}
     else:
         accounts["facebook"] = {"connected": False}
     ig_account = get_social_account(user_id, "instagram")
@@ -56,6 +86,7 @@ async def platform_accounts(current_user: dict = Depends(get_current_user)):
                 )
                 data = resp.json()
                 accounts["instagram"] = {
+                    "id"         : ig_account["id"],
                     "connected"  : True,
                     "page_id"    : ig_account["page_id"],
                     "name"       : data.get("name", "Instagram Account"),
@@ -63,7 +94,7 @@ async def platform_accounts(current_user: dict = Depends(get_current_user)):
                     "followers"  : data.get("followers_count", 0)
                 }
         except Exception:
-            accounts["instagram"] = {"connected": True, "page_id": ig_account["page_id"], "name": "Instagram Account", "followers": 0}
+            accounts["instagram"] = {"id": ig_account["id"], "connected": True, "page_id": ig_account["page_id"], "name": "Instagram Account", "followers": 0}
     else:
         accounts["instagram"] = {"connected": False}
     li_account = get_social_account(user_id, "linkedin")
@@ -76,13 +107,14 @@ async def platform_accounts(current_user: dict = Depends(get_current_user)):
                 )
                 data = resp.json()
                 accounts["linkedin"] = {
+                    "id"        : li_account["id"],
                     "connected" : True,
                     "page_id"   : li_account["page_id"],
                     "name"      : data.get("name", "LinkedIn User"),
                     "email"     : data.get("email", "")
                 }
         except Exception:
-            accounts["linkedin"] = {"connected": True, "page_id": li_account["page_id"], "name": "LinkedIn User"}
+            accounts["linkedin"] = {"id": li_account["id"], "connected": True, "page_id": li_account["page_id"], "name": "LinkedIn User"}
     else:
         accounts["linkedin"] = {"connected": False}
     return accounts

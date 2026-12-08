@@ -29,6 +29,7 @@ def _post_dict(post, template):
         "token_used": post.token_used,
         "superadmin_token_used": post.superadmin_token_used,
         "status": post.status,
+        "regeneration_count": getattr(post, "regeneration_count", 0),
         "approved_at": post.approved_at,
         "rejection_reason": post.rejection_reason,
         "ai_generated": post.ai_generated,
@@ -37,6 +38,7 @@ def _post_dict(post, template):
         "reposted_from_id": post.reposted_from_id,
         "created_at": post.created_at,
         "user_id": template.user_id,
+        "title": getattr(template, "generation_title", None),
         "content_text": template.content_text,
         "media_url": template.media_url,
         "platforms": template.platforms,
@@ -579,6 +581,7 @@ def get_template_by_id(template_id: int):
         return {
             "id": template.id,
             "user_id": template.user_id,
+            "title": getattr(template, "generation_title", None),
             "content_text": template.content_text,
             "media_url": template.media_url,
             "platforms": template.platforms,

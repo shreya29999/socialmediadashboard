@@ -25,7 +25,7 @@ from app.repositories.user_repository import (
 )
 
 from app.schemas.admin import CreateManagedUserRequest
-from app.schemas.auth import RejectRequest
+from app.schemas.auth import DashboardRejectRequest
 
 
 router = APIRouter(
@@ -157,7 +157,7 @@ def admin_approve_dashboard(
 @router.post("/posts/{post_id}/reject")
 def admin_reject_dashboard(
     post_id: int,
-    req: RejectRequest,
+    req: DashboardRejectRequest,
     current_user: dict = Depends(get_current_admin),
 ):
     post = get_post_by_id(post_id)
@@ -179,12 +179,16 @@ def admin_reject_dashboard(
             detail=f"Post status is: {post['status']}",
         )
 
+    reason = req.reason.strip()
+    if not reason:
+        raise HTTPException(status_code=422, detail="A rejection reason is required")
+
     admin_final_reject(
         post_id,
-        req.reason,
+        reason,
     )
 
     return {
         "message": f"Post {post_id} rejected ❌",
-        "reason": req.reason,
+        "reason": reason,
     }

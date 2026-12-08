@@ -9,6 +9,7 @@ def test_generate_post_request_allows_omitted_schedule():
 
     assert request.scheduled_at is None
     assert request.creative_direction is None
+    assert request.regeneration_feedback is None
 
 
 def test_generate_post_request_allows_regeneration_with_only_post_id():
@@ -31,6 +32,7 @@ def test_regeneration_uses_saved_title_and_platforms(monkeypatch):
             "id": post_id,
             "user_id": 7,
             "status": "draft",
+            "regeneration_count": 0,
             "generation_title": "Original campaign title",
             "platforms": ["linkedin"],
         },
@@ -61,6 +63,85 @@ def test_regeneration_uses_saved_title_and_platforms(monkeypatch):
     assert queued["creative_direction"] == (
         "Make AI approachable for curious professionals."
     )
+    assert queued["regeneration_feedback"] is None
+
+
+def test_second_regeneration_requires_nonempty_feedback(monkeypatch):
+    import asyncio
+
+    import pytest
+    from fastapi import HTTPException
+
+    from app.api.v1 import posts
+
+    monkeypatch.setattr(
+        posts,
+        "get_post_by_id",
+        lambda post_id: {
+            "id": post_id,
+            "user_id": 7,
+            "status": "draft",
+            "regeneration_count": 1,
+            "generation_title": "Original campaign title",
+            "platforms": ["linkedin"],
+        },
+    )
+    monkeypatch.setattr(
+        posts.generate_post_task,
+        "delay",
+        lambda **kwargs: pytest.fail("A feedback-free regeneration was queued"),
+    )
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(
+            posts.generate_ai_post(
+                GeneratePostRequest(post_id=63, regeneration_feedback="  "),
+                current_user={"user_id": 7},
+            )
+        )
+
+    assert error.value.status_code == 422
+    assert "feedback" in error.value.detail.lower()
+
+
+def test_second_regeneration_passes_trimmed_feedback_to_generation_task(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.api.v1 import posts
+
+    monkeypatch.setattr(
+        posts,
+        "get_post_by_id",
+        lambda post_id: {
+            "id": post_id,
+            "user_id": 7,
+            "status": "draft",
+            "regeneration_count": 1,
+            "generation_title": "Original campaign title",
+            "platforms": ["linkedin"],
+        },
+    )
+    queued = {}
+    monkeypatch.setattr(
+        posts.generate_post_task,
+        "delay",
+        lambda **kwargs: queued.update(kwargs) or SimpleNamespace(id="task-2"),
+    )
+
+    asyncio.run(
+        posts.generate_ai_post(
+            GeneratePostRequest(
+                post_id=63,
+                regeneration_feedback="  Make the opening more specific.  ",
+            ),
+            current_user={"user_id": 7},
+        )
+    )
+
+    assert queued["regeneration_feedback"] == "Make the opening more specific."
+    assert queued["title"] == "Original campaign title"
+    assert queued["platforms"] == ["linkedin"]
 
 
 def test_regeneration_explains_when_legacy_draft_has_no_saved_title(monkeypatch):

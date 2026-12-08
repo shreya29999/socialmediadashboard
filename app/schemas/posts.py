@@ -14,6 +14,8 @@ class Platform(str, Enum):
     instagram = "instagram"
     linkedin  = "linkedin"
 class CreatePostRequest(BaseModel):
+    title: Optional[str] = Field(None, max_length=500)
+
     content_text: str = Field("", min_length=0, max_length=2000)
 
     media_url: Optional[str] = None
@@ -60,6 +62,11 @@ class GeneratePostRequest(BaseModel):
         None,
         max_length=1000,
         description="Optional creative guidance for the generated caption and image.",
+    )
+    regeneration_feedback: Optional[str] = Field(
+        None,
+        max_length=1000,
+        description="Required from the second regeneration onward; feedback for improving the current draft.",
     )
 
     platforms: Optional[list[Platform]] = Field(

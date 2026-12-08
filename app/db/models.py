@@ -274,6 +274,12 @@ class ScheduledPost(Base):
     token_used: Mapped[bool] = mapped_column(Boolean, default=False)
     superadmin_token_used: Mapped[bool] = mapped_column(Boolean, default=False)
     status: Mapped[str] = mapped_column(String(50), default="scheduled")
+    regeneration_count: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default="0",
+        nullable=False,
+    )
     approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     ai_generated: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -288,9 +294,9 @@ class PostTarget(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     scheduled_post_id: Mapped[int] = mapped_column(ForeignKey("scheduled_posts.id", ondelete="CASCADE"), nullable=False)
-    social_account_id: Mapped[int] = mapped_column(
-        ForeignKey("social_accounts.id", ondelete="CASCADE"),
-        nullable=False,
+    social_account_id: Mapped[int | None] = mapped_column(
+        ForeignKey("social_accounts.id", ondelete="SET NULL"),
+        nullable=True,
     )
     platform: Mapped[str] = mapped_column(String(50), nullable=False)
     status: Mapped[str] = mapped_column(String(50), default="pending")

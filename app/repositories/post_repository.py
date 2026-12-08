@@ -138,6 +138,7 @@ def create_ai_generated_post(
     scheduled_at: datetime | None,
     trigger_type: str | None,
     trigger_name: str | None,
+    generation_title: str | None = None,
 ):
     with SessionLocal() as db:
         template_start_date = scheduled_at or datetime.now(timezone.utc)
@@ -219,6 +220,7 @@ def create_scheduled_post(
             "template_id": post.template_id,
             "scheduled_at": post.scheduled_at,
             "status": post.status,
+            "regeneration_count": getattr(post, "regeneration_count", 0),
             "reposted_from_id": post.reposted_from_id,
             "ai_generated": post.ai_generated,
             "trigger_type": post.trigger_type,
@@ -239,6 +241,7 @@ def get_post_by_id(post_id: int):
             "template_id": post.template_id,
             "user_id": template.user_id,
             "status": post.status,
+            "regeneration_count": getattr(post, "regeneration_count", 0),
             "scheduled_at": post.scheduled_at,
             "confirmation_sent_at": post.confirmation_sent_at,
             "created_at": getattr(post, "created_at", None),
@@ -255,7 +258,8 @@ def get_post_by_id(post_id: int):
             "trigger_name": post.trigger_name,
             "reposted_from_id": post.reposted_from_id,
             "content_text": template.content_text,
-            "generation_title": template.generation_title,
+            "title": getattr(template, "generation_title", None),
+            "generation_title": getattr(template, "generation_title", None),
             "media_url": template.media_url,
             "platforms": template.platforms,
             "timezone": template.timezone,
@@ -293,6 +297,9 @@ def update_post(post_id: int, **kwargs):
         if not post:
             return None
 
+        if kwargs.pop("increment_regeneration_count", False):
+            post.regeneration_count = getattr(post, "regeneration_count", 0) + 1
+
         if "scheduled_at" in kwargs and kwargs["scheduled_at"] is not None:
             post.scheduled_at = kwargs["scheduled_at"]
         if "status" in kwargs and kwargs["status"] is not None:
@@ -319,6 +326,7 @@ def update_post(post_id: int, **kwargs):
             "id": post.id,
             "template_id": post.template_id,
             "status": post.status,
+            "regeneration_count": getattr(post, "regeneration_count", 0),
             "scheduled_at": post.scheduled_at,
         }
 
@@ -355,6 +363,8 @@ def get_posts_by_status(user_id: int, status: str | None = None):
                 "status": post.status,
                 "scheduled_at": post.scheduled_at,
                 "created_at": post.created_at,
+                "regeneration_count": getattr(post, "regeneration_count", 0),
+                "title": getattr(template, "generation_title", None),
                 "content_text": template.content_text,
                 "media_url": template.media_url,
                 "platforms": template.platforms,
@@ -388,6 +398,8 @@ def get_posts_by_status_for_admin(admin_id: int, status: str | None = None):
                 "status": post.status,
                 "scheduled_at": post.scheduled_at,
                 "created_at": post.created_at,
+                "regeneration_count": getattr(post, "regeneration_count", 0),
+                "title": getattr(template, "generation_title", None),
                 "content_text": template.content_text,
                 "media_url": template.media_url,
                 "platforms": template.platforms,
@@ -425,6 +437,8 @@ def get_all_posts_for_superadmin(status_filter: str | None = None):
                 "status": post.status,
                 "scheduled_at": post.scheduled_at,
                 "created_at": post.created_at,
+                "regeneration_count": getattr(post, "regeneration_count", 0),
+                "title": getattr(template, "generation_title", None),
                 "content_text": template.content_text,
                 "media_url": template.media_url,
                 "platforms": template.platforms,

@@ -163,14 +163,17 @@ def generate_post_task(
     scheduled_at: str | None = None,
     existing_post_id: int | None = None,
     creative_direction: str | None = None,
+    regeneration_feedback: str | None = None,
 ):
     logger.info(
         "Starting async post generation | user_id=%s | title=%s | "
-        "platforms=%s | creative_direction_provided=%s",
+        "platforms=%s | creative_direction_provided=%s | "
+        "regeneration_feedback_provided=%s",
         user_id,
         title,
         platforms,
         bool(creative_direction),
+        bool(regeneration_feedback and regeneration_feedback.strip()),
     )
 
     try:
@@ -184,6 +187,7 @@ def generate_post_task(
                 user_id=user_id,
                 title=title,
                 creative_direction=creative_direction,
+                regeneration_feedback=regeneration_feedback,
                 platforms=platforms,
                 generate_image=generate_image,
                 scheduled_at=parsed_scheduled_at,
@@ -243,6 +247,7 @@ def send_confirmation_task():
                 approve_url=approve_url,
                 reject_url=reject_url,
                 post_url=f"{FRONTEND_URL}/posts/{post['id']}/edit",
+                title=post.get("title"),
             )
             if not confirmation_email_sent:
                 update_post_status(post["id"], "scheduled")
@@ -275,6 +280,7 @@ def send_confirmation_task():
                         user_email=owner["email"],
                         post_url=f"{FRONTEND_URL}/posts/{post['id']}",
                         decision_ready=False,
+                        title=post.get("title"),
                     )
                     create_notification(
                         user_id=admin["id"],
@@ -362,6 +368,7 @@ def escalate_to_admin(post_id: int, hr_status: str, hr_reason: str = None):
             user_email=user["email"],
             brand_name="",
             post_url=f"{FRONTEND_URL}/posts/{post_id}",
+            title=post.get("title") or post.get("generation_title"),
         )
         if not email_sent:
             raise RuntimeError(f"Admin approval email delivery failed for post {post_id}")
@@ -379,6 +386,8 @@ def escalate_to_admin(post_id: int, hr_status: str, hr_reason: str = None):
             post_content=post["content_text"],
             hr_status=hr_status,
             reason=hr_reason,
+            title=post.get("title") or post.get("generation_title"),
+            post_url=f"{FRONTEND_URL}/posts/{post_id}",
         )
         create_notification(
             user_id=user["id"],
@@ -1288,6 +1297,10 @@ def generate_ai_posts_task(user_id: int):
                     scheduled_at=post_data["scheduled_at"],
                     trigger_type=post_data.get("trigger_type"),
                     trigger_name=post_data.get("trigger_name"),
+                    generation_title=(
+                        post_data.get("generation_title")
+                        or post_data.get("trigger_name")
+                    ),
                 )
                 if not post:
                     continue

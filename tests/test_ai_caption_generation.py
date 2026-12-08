@@ -81,6 +81,39 @@ def test_creative_direction_is_included_for_caption_and_image_generation(
     assert "the app places its configured logo and footer there" in normalized_prompt
 
 
+def test_regeneration_feedback_is_added_without_replacing_creative_direction(
+    monkeypatch,
+):
+    prompts = []
+
+    def fake_generate_llm_response(*, messages, **kwargs):
+        prompts.append(messages[0]["content"])
+        return json.dumps(
+            {
+                "caption": _caption_with_characters(1500),
+                "image_prompt": "A professional using a laptop.",
+            }
+        )
+
+    monkeypatch.setattr(
+        event_fetcher, "generate_llm_response", fake_generate_llm_response
+    )
+
+    event_fetcher.generate_post_content_from_title(
+        profile={"tone": "Helpful"},
+        title="The current draft text",
+        platform="linkedin",
+        creative_direction="Keep the brand voice warm.",
+        regeneration_feedback="Make the opening more specific.",
+    )
+
+    assert len(prompts) == 1
+    assert "Keep the brand voice warm." in prompts[0]
+    assert "Make the opening more specific." in prompts[0]
+    assert "USER FEEDBACK FOR THIS REGENERATION" in prompts[0]
+    assert "do not invent facts or change locked details" in prompts[0]
+
+
 def test_creative_direction_preserves_complete_draft_flow(monkeypatch):
     prompts = []
 

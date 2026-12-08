@@ -235,6 +235,7 @@ def create_post(
     template = create_post_template(
         user_id=user_id,
         content_text=req.content_text,
+        generation_title=req.title,
         media_url=req.media_url,
         platforms=req.platforms,
         recurrence_type=req.recurrence_type,
@@ -293,6 +294,7 @@ def create_post(
     return {
         "message": "Post scheduled successfully ✅",
         "template_id": template_id,
+        "title": req.title,
         "brand_id": req.brand_id,
         "social_account_ids": req.social_account_ids,
         "total_scheduled": len(created_posts),
@@ -393,6 +395,11 @@ async def generate_ai_post(
     user_id = current_user["user_id"]
     title = (req.title or "").strip()
     creative_direction = (req.creative_direction or "").strip() or None
+    regeneration_feedback = (
+        (req.regeneration_feedback or "").strip() or None
+        if req.post_id is not None
+        else None
+    )
     platforms = [platform.value for platform in req.platforms or []]
 
     if req.post_id is not None:
@@ -403,6 +410,16 @@ async def generate_ai_post(
             raise HTTPException(status_code=403, detail="Not your post")
         if existing_post["status"] != "draft":
             raise HTTPException(status_code=400, detail="Only drafts can be regenerated")
+
+        regeneration_count = int(existing_post.get("regeneration_count") or 0)
+        if regeneration_count >= 1 and not regeneration_feedback:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Please provide feedback before the second and subsequent "
+                    "regenerations."
+                ),
+            )
 
         title = (
             existing_post.get("generation_title") or title
@@ -438,6 +455,7 @@ async def generate_ai_post(
             user_id=user_id,
             title=title,
             creative_direction=creative_direction,
+            regeneration_feedback=regeneration_feedback,
             platforms=platforms,
             generate_image=req.generate_image,
             existing_post_id=req.post_id,
@@ -998,6 +1016,11 @@ def repost(
         )
 
     user_id = current_user["user_id"]
+    post_title = (
+        req.title
+        or original.get("title")
+        or original.get("generation_title")
+    )
 
     schedule_timezone = req.timezone
     owner = get_user_by_id(user_id)
@@ -1019,6 +1042,7 @@ def repost(
     template = create_post_template(
         user_id=user_id,
         content_text=req.content_text,
+        generation_title=post_title,
         media_url=req.media_url,
         platforms=req.platforms,
         recurrence_type=req.recurrence_type,
@@ -1086,6 +1110,7 @@ def repost(
         approve_url=approve_url,
         reject_url=reject_url,
         post_url=f"{FRONTEND_URL}/posts/{new_post_id}/edit",
+        title=post_title,
     )
 
     if owner.get("admin_id"):
@@ -1113,6 +1138,7 @@ def repost(
                 user_email=owner["email"],
                 post_url=f"{FRONTEND_URL}/posts/{new_post_id}",
                 decision_ready=False,
+                title=post_title,
             )
 
     create_notification(

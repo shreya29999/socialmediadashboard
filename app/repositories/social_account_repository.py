@@ -127,6 +127,27 @@ def get_social_account_by_id(
         return _account_to_dict(account)
 
 
+def delete_social_account(account_id: int, user_id: int):
+    with SessionLocal() as db:
+        account = db.execute(
+            select(SocialAccount).where(
+                SocialAccount.id == account_id,
+                SocialAccount.user_id == user_id,
+            )
+        ).scalar_one_or_none()
+
+        if account is None:
+            return None
+
+        disconnected_account = {
+            "id": account.id,
+            "platform": account.platform,
+        }
+        db.delete(account)
+        db.commit()
+        return disconnected_account
+
+
 def get_social_account(user_id: int, platform: str):
     """
     Return the best matching social account for (user_id, platform).

@@ -41,10 +41,13 @@ def test_ai_generated_repository_record_is_an_unscheduled_draft(monkeypatch):
         scheduled_at=datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc),
         trigger_type="event",
         trigger_name="Launch",
+        generation_title="Launch campaign",
     )
 
     saved_post = next(record for record in session.added if isinstance(record, ScheduledPost))
+    saved_template = next(record for record in session.added if isinstance(record, PostTemplate))
     assert created["id"] == 52
+    assert saved_template.generation_title == "Launch campaign"
     assert saved_post.status == "draft"
     assert saved_post.scheduled_at is None
 
