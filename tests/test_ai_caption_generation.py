@@ -1,10 +1,51 @@
 import json
+from datetime import datetime
 
 from app.ai import event_fetcher
 
 
 def _caption_with_characters(count):
     return "x" * count
+
+
+def test_post_prompts_include_current_date_and_upcoming_new_year(monkeypatch):
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 8, tzinfo=tz)
+
+    prompts = []
+
+    def fake_generate_llm_response(*, messages, **kwargs):
+        prompts.append(messages[0]["content"])
+        return json.dumps(
+            {
+                "caption": _caption_with_characters(1500),
+                "image_prompt": "A New Year celebration.",
+            }
+        )
+
+    monkeypatch.setattr(event_fetcher, "datetime", FixedDateTime)
+    monkeypatch.setattr(
+        event_fetcher, "generate_llm_response", fake_generate_llm_response
+    )
+
+    event_fetcher.generate_post_content(
+        profile={},
+        trigger={"type": "event", "name": "New Year", "angle": "Celebrate"},
+        platform="instagram",
+    )
+    event_fetcher.generate_post_content_from_title(
+        profile={},
+        title="New Year post",
+        platform="instagram",
+    )
+
+    assert len(prompts) == 2
+    for prompt in prompts:
+        assert "CURRENT DATE (UTC): 2026-12-08" in prompt
+        assert "NEXT NEW YEAR: January 1, 2027" in prompt
+        assert "Preserve any explicit date or year supplied by the user." in prompt
 
 
 def test_title_based_caption_requests_char_range_for_every_platform(monkeypatch):

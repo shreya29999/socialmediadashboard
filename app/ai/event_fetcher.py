@@ -1634,6 +1634,19 @@ SOCIALDESK CONTEXT:
 # LLM - POST GENERATION (STRICT)
 # ============================================================
 
+def _get_date_context() -> str:
+    today = datetime.now(timezone.utc).date()
+    next_new_year_year = today.year
+    if today.month != 1 or today.day != 1:
+        next_new_year_year += 1
+
+    return f"""CURRENT DATE (UTC): {today.isoformat()}
+NEXT NEW YEAR: January 1, {next_new_year_year}
+Use this date context to resolve relative dates. For a New Year topic without
+an explicit year, use NEXT NEW YEAR in the caption and keep the visual concept
+consistent with it. Preserve any explicit date or year supplied by the user."""
+
+
 def generate_post_content(
     profile: dict,
     trigger: dict,
@@ -1672,6 +1685,8 @@ def generate_post_content(
 
     prompt = f"""
 You are a social media content writer and art director.
+
+{_get_date_context()}
 
 User Profile:
 - Persona  : {profile.get('persona')}
@@ -1854,6 +1869,8 @@ def generate_post_content_from_title(
 
  PLATFORM RULES:
  {platform_rules.get(platform, "Keep the content engaging and natural.")}
+
+ {_get_date_context()}
 
  USER-PROVIDED TOPIC:
  {title}
