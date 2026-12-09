@@ -1109,7 +1109,7 @@ def repost(
         scheduled_at=scheduled_str,
         approve_url=approve_url,
         reject_url=reject_url,
-        post_url=f"{FRONTEND_URL}/posts/{new_post_id}/edit",
+        post_url=f"{FRONTEND_URL}/posts/{new_post_id}/view",
         title=post_title,
     )
 
@@ -1136,7 +1136,7 @@ def repost(
                 reject_url="",
                 hr_status="pending",
                 user_email=owner["email"],
-                post_url=f"{FRONTEND_URL}/posts/{new_post_id}",
+                post_url=f"{FRONTEND_URL}/posts/{new_post_id}/view",
                 decision_ready=False,
                 title=post_title,
             )

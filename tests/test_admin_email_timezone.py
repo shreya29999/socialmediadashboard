@@ -69,8 +69,8 @@ def test_confirmation_task_uses_post_timezone_for_admin_review(monkeypatch):
     tasks.send_confirmation_task.run()
 
     assert admin_emails[0]["scheduled_at"] == IST_LABEL
-    assert owner_emails[0]["post_url"] == "http://localhost:5173/posts/41/edit"
-    assert admin_emails[0]["post_url"] == "http://localhost:5173/posts/41"
+    assert owner_emails[0]["post_url"] == "http://localhost:5173/posts/41/view"
+    assert admin_emails[0]["post_url"] == "http://localhost:5173/posts/41/view"
 
 
 @pytest.mark.parametrize("hr_status", ["approved", "rejected"])
@@ -122,7 +122,7 @@ def test_escalation_uses_post_timezone_for_admin_mail(monkeypatch, hr_status):
     tasks.escalate_to_admin(41, hr_status)
 
     assert admin_emails[0]["scheduled_at"] == IST_LABEL
-    assert admin_emails[0]["post_url"] == "http://localhost:5173/posts/41"
+    assert admin_emails[0]["post_url"] == "http://localhost:5173/posts/41/view"
 
 
 def test_repost_admin_mail_uses_new_template_timezone(monkeypatch):
@@ -200,8 +200,8 @@ def test_repost_admin_mail_uses_new_template_timezone(monkeypatch):
 
     assert response["new_post_id"] == 11
     assert admin_emails[0]["scheduled_at"] == IST_LABEL
-    assert admin_emails[0]["post_url"] == "http://localhost:5173/posts/11"
-    assert owner_emails[0]["post_url"] == "http://localhost:5173/posts/11/edit"
+    assert admin_emails[0]["post_url"] == "http://localhost:5173/posts/11/view"
+    assert owner_emails[0]["post_url"] == "http://localhost:5173/posts/11/view"
 
 
 def test_real_admin_email_uses_local_label_in_subject_and_body(monkeypatch):

@@ -8,6 +8,7 @@ import re as _re
 import feedparser
 import json
 import base64
+import uuid
 from urllib.parse import quote
 from datetime import datetime, timedelta, timezone
 import cloudinary
@@ -954,6 +955,151 @@ def upload_generated_image(image_bytes: bytes) -> str:
 
 
 # ============================================================
+# REUSABLE IMAGE ASSET LIBRARY (optional MongoDB integration)
+# ============================================================
+
+_IMAGE_ASSET_COLLECTION = None
+_IMAGE_ASSET_CLIENT = None
+
+
+def _get_image_asset_collection():
+    """Return the MongoDB image_assets collection when configured."""
+    global _IMAGE_ASSET_COLLECTION, _IMAGE_ASSET_CLIENT
+
+    if _IMAGE_ASSET_COLLECTION is not None:
+        return _IMAGE_ASSET_COLLECTION
+
+    mongo_uri = os.getenv("MONGODB_URI")
+    if not mongo_uri:
+        return None
+
+    try:
+        pymongo = __import__("pymongo")
+        MongoClient = pymongo.MongoClient
+
+        _IMAGE_ASSET_CLIENT = MongoClient(
+            mongo_uri,
+            serverSelectionTimeoutMS=2000,
+        )
+        database_name = os.getenv("MONGODB_DATABASE", "socialdesk")
+        database = _IMAGE_ASSET_CLIENT[database_name]
+        _IMAGE_ASSET_COLLECTION = database["image_assets"]
+        _IMAGE_ASSET_COLLECTION.create_index(
+            [("original_prompt", 1), ("industry", 1), ("status", 1)]
+        )
+        return _IMAGE_ASSET_COLLECTION
+    except Exception:
+        logger.exception("Image asset library is unavailable")
+        return None
+
+
+def _find_approved_image_asset(image_prompt: str, profile: dict) -> dict | None:
+    collection = _get_image_asset_collection()
+    if collection is None or not image_prompt:
+        return None
+
+    try:
+        query = {
+            "original_prompt": image_prompt.strip(),
+            "industry": (profile.get("industry") or "").strip().lower(),
+            "status": "APPROVED",
+        }
+        for field in ("platform", "campaign"):
+            if profile.get(field):
+                query[field] = profile[field]
+        if profile.get("tone"):
+            query["style"] = profile["tone"]
+        asset = collection.find_one(query)
+        if asset:
+            collection.update_one(
+                {"_id": asset["_id"]},
+                {"$inc": {"usage_count": 1}, "$set": {"updated_at": datetime.now(timezone.utc)}},
+            )
+            logger.info("Reusing approved image asset | asset_id=%s", asset.get("asset_id"))
+        return asset
+    except Exception:
+        logger.exception("Approved image asset lookup failed")
+        return None
+
+
+def _save_pending_image_asset(
+    image_url: str,
+    original_image_url: str,
+    image_prompt: str,
+    profile: dict,
+):
+    """Save generated originals as PENDING; approval is controlled by the post workflow."""
+    collection = _get_image_asset_collection()
+    if collection is None or not image_url:
+        return None
+
+    now = datetime.now(timezone.utc)
+    prompt = (image_prompt or "").strip()
+    tags = [word.lower() for word in re.findall(r"[A-Za-z0-9]{3,}", prompt)[:12]]
+
+    asset = {
+        "asset_id": str(uuid.uuid4()),
+        "image_url": image_url,
+        "original_image_url": original_image_url or image_url,
+        "original_prompt": prompt,
+        "topic": prompt[:180],
+        "industry": (profile.get("industry") or "").strip().lower(),
+        "platform": profile.get("platform"),
+        "campaign": profile.get("campaign"),
+        "style": profile.get("tone", "professional"),
+        "tags": tags,
+        "status": "PENDING",
+        "usage_count": 0,
+        "version": 1,
+        "parent_asset_id": None,
+        "created_at": now,
+        "updated_at": now,
+    }
+    try:
+        collection.insert_one(asset)
+        logger.info("Saved generated image asset as PENDING | asset_id=%s", asset["asset_id"])
+        return asset["asset_id"]
+    except Exception:
+        logger.exception("Could not save image asset metadata")
+        return None
+
+
+def update_image_asset_status(image_url: str, status: str) -> bool:
+    """
+    Call this from the existing post approval/rejection handler.
+    Only APPROVED assets can be reused by the generation pipeline.
+    """
+    normalized_status = (status or "").strip().upper()
+    if normalized_status not in {"APPROVED", "REJECTED", "PENDING"}:
+        raise ValueError("status must be APPROVED, REJECTED, or PENDING")
+
+    collection = _get_image_asset_collection()
+    if collection is None:
+        return False
+
+    try:
+        result = collection.update_one(
+            {"image_url": image_url},
+            {"$set": {"status": normalized_status, "updated_at": datetime.now(timezone.utc)}},
+        )
+        return result.modified_count > 0 or result.matched_count > 0
+    except Exception:
+        logger.exception("Could not update image asset status")
+        return False
+
+
+async def _download_image_bytes(image_url: str) -> bytes | None:
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(image_url)
+            response.raise_for_status()
+            return response.content
+    except Exception:
+        logger.exception("Could not download reusable image asset")
+        return None
+
+
+# ============================================================
 # MAIN — generate_media_url (branding pipeline)
 # ============================================================
 
@@ -967,11 +1113,25 @@ async def generate_media_url(
       2. Overlay text (color)
       3. Footer
     """
-    image_bytes = await generate_post_image(image_prompt, profile)
+    reusable_asset = _find_approved_image_asset(image_prompt, profile)
+    image_bytes = None
 
-    if not image_bytes:
-        logger.warning("Image provider returned no image bytes")
-        return None
+    original_image_url = None
+    if reusable_asset:
+        source_url = reusable_asset.get("original_image_url") or reusable_asset.get("image_url")
+        if source_url:
+            image_bytes = await _download_image_bytes(source_url)
+
+    if image_bytes is None:
+        image_bytes = await generate_post_image(image_prompt, profile)
+
+        if not image_bytes:
+            logger.warning("Image provider returned no image bytes")
+            return None
+
+        # Keep the unbranded original; the final branded URL is saved after processing.
+        if _get_image_asset_collection() is not None:
+            original_image_url = upload_generated_image(image_bytes)
 
     # Company logo
     logo_url = profile.get("logo_url")
@@ -1036,7 +1196,15 @@ async def generate_media_url(
             footer_enabled, bool(footer_url),
         )
 
-    return upload_generated_image(image_bytes)
+    final_image_url = upload_generated_image(image_bytes)
+    if final_image_url and not reusable_asset and original_image_url:
+        _save_pending_image_asset(
+            image_url=final_image_url,
+            original_image_url=original_image_url,
+            image_prompt=image_prompt,
+            profile=profile,
+        )
+    return final_image_url
 
 
 # ============================================================
@@ -1323,32 +1491,25 @@ def _postfilter_llm_output(result: dict, industry: str) -> dict:
 def filter_relevant_events(events: list, trends: list, profile: dict) -> dict:
     industry = profile.get("industry", "")
 
-    events = _prefilter_events(events, industry)
-    trends = _prefilter_trends(trends, industry)
+    events = _prefilter_events(events, industry)[:10]
+    trends = _prefilter_trends(trends, industry)[:5]
 
     if not events and not trends:
         return {"relevant_events": [], "relevant_trends": []}
 
     events_list = [
-        (
-            f"- {e['event_name']} "
-            f"on {e['event_date']} "
-            f"(type: {e['event_type']})"
-        )
+        f"- {e.get('event_name', '')[:100]} | {e.get('event_date', '')} | {e.get('event_type', '')[:40]}"
         for e in (events or [])
     ]
-
-    trends_list = [f"- {t['topic']}" for t in (trends or [])[:10]]
+    trends_list = [f"- {t.get('topic', '')[:120]}" for t in (trends or [])]
 
     prompt = f"""
 You are a social media strategist.
 
-User Profile:
-- Persona  : {profile.get('persona')}
-- Industry : {profile.get('industry')}
-- Brand    : {profile.get('brand_name')}
-- Tone     : {profile.get('tone')}
-- Audience : {profile.get('audience')}
+Brand context:
+- Industry: {profile.get('industry', '')}
+- Audience: {profile.get('audience', '')}
+- Tone: {profile.get('tone', '')}
 
 Upcoming events (next 30 days):
 {chr(10).join(events_list) if events_list else "None"}
@@ -1395,9 +1556,10 @@ Do not return code fences.
     try:
         raw = generate_llm_response(
             messages=[{"role": "user", "content": prompt}],
-            max_tokens=2000,
+            max_tokens=650,
             temperature=0.2,
             json_mode=True,
+            request_name="filter_relevant_events",
         )
 
         raw = raw.strip()
@@ -1529,7 +1691,19 @@ def _get_rag_documents(user_id: int) -> list:
     return docs
 
 
-def retrieve_rag_documents(user_id: int, query: str, limit: int = 4) -> list:
+def _is_general_question(query: str) -> bool:
+    text = (query or "").lower()
+    account_terms = (
+        "profile", "brand", "socialdesk", "scheduled post", "scheduled",
+        "my post", "my posts", "audience", "connected platform",
+        "trend", "my content", "content calendar", "my account",
+    )
+    return not any(term in text for term in account_terms)
+
+
+def retrieve_rag_documents(user_id: int, query: str, limit: int = 3) -> list:
+    if _is_general_question(query):
+        return []
     docs = _get_rag_documents(user_id)
     query_tokens = _get_query_tokens(query)
 
@@ -1540,10 +1714,24 @@ def retrieve_rag_documents(user_id: int, query: str, limit: int = 4) -> list:
 
     scored.sort(key=lambda item: item[0], reverse=True)
 
-    return [doc for score, doc in scored if score > 0][:limit]
+    selected = [doc for score, doc in scored if score > 0][:min(limit, 3)]
+    for doc in selected:
+        doc["content"] = (doc.get("content") or "")[:900]
+    return selected
 
 
-def _get_chat_history(user_id: int, limit: int = 6) -> list:
+def _needs_chat_history(query: str) -> bool:
+    """Include prior turns only for obvious follow-up questions."""
+    follow_up_terms = (
+        "it", "that", "this", "them", "those", "these", "above",
+        "previous", "earlier", "continue", "elaborate", "more about",
+        "what about", "explain further",
+    )
+    normalized = (query or "").lower()
+    return any(re.search(rf"\\b{re.escape(term)}\\b", normalized) for term in follow_up_terms)
+
+
+def _get_chat_history(user_id: int, limit: int = 4) -> list:
     return get_chat_history(user_id=user_id, limit=limit)
 
 
@@ -1552,7 +1740,7 @@ def _save_chat_turn(user_id: int, role: str, content: str):
 
 
 def answer_rag_query(user_id: int, query: str) -> dict:
-    docs = retrieve_rag_documents(user_id, query, limit=5)
+    docs = retrieve_rag_documents(user_id, query, limit=3)
 
     sources = [f"{doc['source']} - {doc['title']}" for doc in docs]
 
@@ -1564,7 +1752,11 @@ def answer_rag_query(user_id: int, query: str) -> dict:
     if not context:
         context = "No relevant SocialDesk context was found."
 
-    history = _get_chat_history(user_id, limit=6)
+    history = (
+        _get_chat_history(user_id, limit=4)
+        if _needs_chat_history(query)
+        else []
+    )
 
     system_prompt = f"""
 You are the AI assistant for SocialDesk.
@@ -1606,7 +1798,12 @@ SOCIALDESK CONTEXT:
         if role not in {"user", "assistant"}:
             continue
 
-        messages.append({"role": role, "content": turn["content"]})
+        history_content = (turn.get("content") or "").strip()
+        if not history_content:
+            continue
+        # Keep at most the latest four messages and a compact character budget.
+        history_content = history_content[:700]
+        messages.append({"role": role, "content": history_content})
 
     messages.append({"role": "user", "content": query})
 
@@ -1615,6 +1812,7 @@ SOCIALDESK CONTEXT:
             messages=messages,
             max_tokens=450,
             temperature=0.2,
+            request_name="answer_rag_query",
         )
 
         _save_chat_turn(user_id, "user", query)
@@ -1768,23 +1966,31 @@ Do not return code fences.
             messages=[{"role": "user", "content": prompt}],
             max_tokens=500,
             temperature=0.7,
+            json_mode=True,
+            request_name="generate_post_content",
         )
 
         raw = raw.strip()
         if raw.startswith("```"):
-            raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+            raw = raw.split("\\n", 1)[-1].rsplit("```", 1)[0].strip()
         try:
             result = json.loads(raw)
-        except json.JSONDecodeError:
-            # Ask the provider for constrained JSON, which avoids truncation or
-            # unescaped quotes in free-form model output.
-            raw = generate_llm_response(
-                messages=[{"role": "user", "content": prompt}],
-                max_tokens=700,
-                temperature=0.3,
-                json_mode=True,
+        except json.JSONDecodeError as parse_error:
+            repair_prompt = (
+                "Fix the JSON syntax only. Return one JSON object with exactly "
+                "two string keys: caption and image_prompt. Preserve the "
+                "original content. Validation error: "
+                f"{str(parse_error)[:180]}. Previous response: {raw[:1400]}"
             )
-            result = json.loads(raw)
+            repaired = generate_llm_response(
+                messages=[{"role": "user", "content": repair_prompt}],
+                max_tokens=500,
+                temperature=0.1,
+                json_mode=True,
+                request_name="generate_post_content_json_repair",
+                retry_count=1,
+            )
+            result = json.loads(repaired)
         if not isinstance(result, dict):
             raise ValueError("LLM response must be a JSON object")
 
@@ -1852,233 +2058,70 @@ def generate_post_content_from_title(
         else ""
     )
 
-    prompt = f"""
- You are a professional social media content writer
- and AI image art director.
- You write like a real human marketer — not like an AI.
+    prompt = f"""You are a professional human-sounding social media writer and image art director.
 
- USER PROFILE:
- - Persona: {profile.get("persona", "")}
- - Industry: {profile.get("industry", "")}
- - Brand: {profile.get("brand_name", "")}
- - Tone: {profile.get("tone", "professional")}
- - Audience: {profile.get("audience", "")}
-
- PLATFORM:
- {platform.upper()}
-
- PLATFORM RULES:
- {platform_rules.get(platform, "Keep the content engaging and natural.")}
-
- {_get_date_context()}
-
- USER-PROVIDED TOPIC:
- {title}
+PROFILE: persona={profile.get("persona", "")}; industry={profile.get("industry", "")};
+brand={profile.get("brand_name", "")}; tone={profile.get("tone", "professional")};
+audience={profile.get("audience", "")}.
+PLATFORM: {platform.upper()} — {platform_rules.get(platform, "Engaging, natural content.")}
+{_get_date_context()}
+TOPIC / SOURCE COPY: {title}
 {creative_direction_instructions}
 {regeneration_feedback_instructions}
 
- ═══════════════════════════════════════════════════════════
- STEP 0 — PRESERVE COMPLETE USER-PROVIDED COPY
- ═══════════════════════════════════════════════════════════
+TASK: Return one ready-to-publish caption and one image-generation scene prompt.
 
- First decide whether the topic is a short idea/title or already contains a
- complete post/draft with multiple details, sections, bullets, or a call to
- action.
+SOURCE PRESERVATION (highest priority): First determine whether the input is a short
+ topic or an already-written post. For a complete post, lightly polish only; preserve
+ its structure, order, wording where possible, emojis, facts, names, numbers, contact
+ details, dates, URLs, requirements and CTA. Copy emails, phone numbers, URLs,
+ locations, date/time/deadline strings, experience ranges and units exactly. Do not
+ summarize, reorganize, omit, expand to meet a length target, or invent details.
+Check that every supplied locked detail remains present exactly. If rules conflict,
+preserve the source and its meaning.
 
- If it is already a complete post/draft:
- - Treat it as copy to polish, not a topic to rewrite.
- - Preserve its original flow, section and bullet order, key phrasing, emojis,
-   facts, names, numbers, contact details, and call to action.
- - Treat every supplied email address, date/time/deadline, experience
-   requirement, and application link/URL as locked text. Copy each one
-   character-for-character; do not reformat dates, change number ranges or
-   units, shorten URLs, or omit these details.
- - Make only light edits for grammar, clarity, and readability. Apply the
-   creative direction subtly without changing the message or overall flow.
- - Do not reorganize, summarize, remove details, add new sections, or invent
-   facts, claims, or calls to action.
- - Before returning the caption, check that every locked detail from the
-   source is present exactly as supplied. If a style or length rule conflicts,
-   preserve the locked details and the original meaning.
- - Keep its length close to the original; do not expand it just to meet the
-   general caption length target below.
+For a short topic, detect and use every supplied signal: contact details, company,
+location, role, experience, skills, duties, salary, dates, festival, milestone,
+technology, event, sale or product. Never invent facts, claims, names, statistics,
+contact methods, benefits, policies, deadlines or placeholders. If details are sparse,
+write concise copy rather than padding it.
 
- If it is only a short idea/title, generate a complete post using the steps
- below. Structure and length guidance below applies to short inputs, not to
- complete user-provided drafts. When any later rule conflicts with preserving
- a complete draft, follow this step.
+WRITING QUALITY: Match the platform, brand tone and audience. Sound natural, clear,
+specific and human; avoid generic AI/recruiting clichés, slogans and unsupported
+promises. Lead with the actual subject. Use a useful structure for the topic (for
+example, labelled role/location/experience/skills/apply sections for hiring; what,
+when, who and registration for events; offer and exact discount for sales). Include
+only supplied details. Use a clear CTA only when supported. For professional hiring
+posts use at most 1–2 relevant emojis and 3–5 specific hashtags. Keep every sentence
+informative and platform-compatible.
 
- ═══════════════════════════════════════════════════════════
- STEP 1 — READ THE TITLE LIKE A HUMAN (SIGNAL DETECTION)
- ═══════════════════════════════════════════════════════════
+CAPTION LENGTH: For short topic inputs, write {min_caption_characters}–
+{max_caption_characters} characters (aim for 1,200–1,600), including spaces,
+line breaks, emojis and hashtags. Develop the idea with useful specifics, not filler.
+For complete source posts, keep close to the original length and prioritize source
+preservation over this range.
 
- Before writing anything, identify every signal the user gave
- in the title. Treat each one as a fact to use — never to
- ignore and never to invent around:
+IMAGE PROMPT: Describe one clear visual scene directly implied by the topic. Match
+its signal and relevant industry; creative direction may change visual style only.
+Do not introduce unrelated people, objects, props, decoration, mood or context. No
+text, words, logos, brand marks, watermarks, signage, religious, political or violent
+imagery. Branding is applied separately; keep top corners and bottom edge clear for
+the app's logo/footer. Be visually specific enough for a high-quality image model.
 
- - Email address (copy it character-for-character)
- - Phone number (copy it verbatim)
- - Website / application URL (copy it character-for-character; do not shorten)
- - Company / brand name (use exactly as written)
- - Location / city / region (use exactly as written)
- - Experience required (copy the number, range, and unit exactly as written)
- - Skills (e.g., Python, React, Figma)
- - Responsibilities / duties
- - Salary / CTC / price / discount / percentage
- - Date / time / deadline (copy exactly; do not reformat or convert)
- - Festival (Diwali, Holi, Eid, Christmas, New Year, Onam,
-   Pongal, Navratri, etc.)
- - Birthday / anniversary / milestone
- - Technology / product (AI, ML, GPU, SaaS, LLM, etc.)
- - Job post / hiring / vacancy signals
- - Event / webinar / workshop signals
- - Sale / offer signals
- - Company news signals
-
- For every input, including short topics/titles, preserve each supplied email
- address, date/time/deadline, experience number/range/unit, and application
- link/URL character-for-character. Do not normalize, convert, or omit them.
- Before finalizing, verify each appears exactly as supplied. This rule takes
- priority over style and length guidance.
-
- Use each detected signal in the caption. Do not add facts
- the user did not provide.
-
- ═══════════════════════════════════════════════════════════
- STEP 2 — NO HALLUCINATION (STRICT)
- ═══════════════════════════════════════════════════════════
-
- - Never invent an email, phone, URL, address, salary, CTC,
-   deadline, date, time, price, discount, statistic,
-   testimonial, client name, speaker, or company claim.
- - If a field is missing (e.g., no email given), write around
-   it. Do NOT write "[email protected]" or "contact us at ...".
- - Copy emails, URLs, phone numbers, and locations verbatim
-   from the title.
- - Never output placeholders such as "[Your Brand]", "[Company]",
-   "[Name]", or "[insert ...]". If a name is missing, omit it.
- - Do not invent company size, customer reach, markets served,
-   benefits, remote-work policy, tools, products, or growth claims.
-   Do not claim the company reaches millions unless the user said so.
- - If the source has few details, write concise copy instead of
-   padding it with generic or assumed information.
-
- ═══════════════════════════════════════════════════════════
- STEP 3 — ADAPT TONE AND STRUCTURE TO THE SIGNAL
- ═══════════════════════════════════════════════════════════
-
- Apply these structure suggestions to short topic/title inputs only. For a
- complete user-provided post, preserve its existing structure and flow.
-
- - Festival → warm, celebratory, inclusive. Name the festival.
-   Use 1–2 tasteful festive emojis (🪔 🎉 ✨). Wish the
-   audience, then connect it naturally to the brand's work.
- - Birthday → personal, genuine, short. Address the person by
-   name if given. One sincere wish + one specific quality.
- - Job post → open with role + company. Then short labelled
-   blocks: Role / Location / Experience / Skills /
-   Responsibilities / How to apply. Only include blocks the
-   user actually filled in.
- - Product launch → what it is, who it's for, one concrete
-   benefit, one CTA. No "revolutionary" or "game-changing".
- - Event / webinar → what, when, who, why attend, how to
-   register. Only include date/link if provided.
- - Milestone → what, the number, who to thank, one line
-   forward.
- - Technology → precise but readable. Explain the concept in
-   plain language, then one concrete detail a practitioner
-   would care about. No buzzword stacking.
- - Education → lead with what the reader will learn, then
-   2–4 concrete takeaways.
- - Sale / offer → state the offer and discount exactly as
-   given. Never invent a percentage or deadline.
-
- ═══════════════════════════════════════════════════════════
- STEP 4 — WRITE LIKE A HUMAN (ANTI-AI STYLE)
- ═══════════════════════════════════════════════════════════
-
- Apply these style rules when generating from a short topic/title. For a
- complete draft, retain its existing voice and emojis unless the user
- specifically asks to change them.
-
- - Sound like a capable person at the company writing clearly to
-   prospective colleagues: warm, direct, and professional, not like
-   an advertisement or a motivational speech.
- - Lead with the actual role or opportunity. Use plain, specific
-   language and natural sentence lengths.
- - Avoid stock AI/recruiting phrases such as "passionate professionals
-   ready to make an impact", "fast-growing", "cutting-edge", "shape the
-   future together", "unlock your potential", and "we'd love to connect".
-   Do not replace them with similar clichés.
- - Do not add a slogan, sweeping promise, or generic closing sentence.
- - Use at most 1–2 relevant emojis for a professional hiring post. Do not
-   decorate every heading or bullet with an emoji.
- - Use at most 3–5 specific, relevant hashtags for a professional hiring
-   post; do not pad the ending with broad or repetitive tags.
- - Include only a supported application method. Do not invent a request to
-   DM, comment, or submit a portfolio unless the source says so.
-
- ═══════════════════════════════════════════════════════════
- STEP 5 — LENGTH AND CAPTION RULES
- ═══════════════════════════════════════════════════════════
-
- - For short topic/title inputs, write between {min_caption_characters} and
-   {max_caption_characters} characters, counting spaces, line breaks, emojis,
-   and hashtags. Aim for 1,200–1,600.
- - For complete user-provided drafts, preserve their original length and do
-   not expand them to meet the general range.
- - Develop short ideas instead of repeating the title.
- - Every sentence must carry information. No filler.
- - For short inputs, use a scannable structure: attention-grabbing opening,
-   clear explanatory paragraphs, headings/bullets when there
-   are multiple useful details, a clear CTA, and hashtags on
-   the final line.
- - Use plain text and line breaks for platform compatibility.
-
- ═══════════════════════════════════════════════════════════
- STEP 6 — IMAGE PROMPT RULES
- ═══════════════════════════════════════════════════════════
-
- - Describe ONLY what the topic implies. One sentence.
- - Match the detected signal (festival → festive scene;
-   job post → workplace / role scene; tech → screen / device
-   scene; product → product scene).
- - Creative direction may affect visual style only. Do not use it to add
-   logos, brand marks, brand names, words, watermarks, or signage.
- - Branding is applied separately after image generation. Never depict a logo
-   or brand mark in the generated image, even if requested by the topic or
-   creative direction.
- - Keep the top corners and bottom edge free of graphics; the app places its
-   configured logo and footer there.
- - Do NOT add text, words, watermarks, or signage.
- - Do NOT add mood, props, or people not implied by the topic.
- - No religious, political, or violent imagery.
- - Example: "Python" → code on a laptop screen.
- - Example: "Diwali at office" → diyas, rangoli, office desks,
-   people celebrating.
-
- ═══════════════════════════════════════════════════════════
- RETURN FORMAT
- ═══════════════════════════════════════════════════════════
-
- Return ONLY valid JSON. No markdown. No code fences.
-
- Required JSON format:
-
- {{
-    "caption": "ready-to-publish social media caption",
-    "image_prompt": "visual scene description for image generation"
- }}
- """
+Return ONLY valid JSON, with exactly these string fields and no markdown:
+{{"caption":"ready-to-publish caption","image_prompt":"visual scene description"}}
+"""
 
     try:
         response_prompt = prompt
         for attempt in range(2):
             raw = generate_llm_response(
                 messages=[{"role": "user", "content": response_prompt}],
-                max_tokens=4096,
+                max_tokens=1500,
                 temperature=0.7 if attempt == 0 else 0.4,
                 json_mode=True,
+                request_name="generate_post_content_from_title",
+                retry_count=attempt,
             )
 
             logger.info("Raw title-based LLM response: %r", raw)
@@ -2096,20 +2139,12 @@ def generate_post_content_from_title(
 
             if attempt == 0:
                 response_prompt = f"""
-{prompt}
-
- PREVIOUS RESPONSE JSON (keep its image_prompt value unchanged):
- {raw}
-
- LENGTH CORRECTION:
- Your previous caption had {caption_length} characters. Rewrite it so the
- caption contains between {min_caption_characters} and
- {max_caption_characters} characters, including spaces, line breaks, emojis,
- and hashtags. Aim for 1,200-1,600 characters. If it is too short, add relevant
- explanation and useful context; if it is too long, tighten it without losing
- useful details. Do not add filler or invent facts. Keep the requested topic,
- creative direction, platform tone, and image_prompt unchanged. Return only the
- required JSON.
+Repair the previous JSON response. Return only a JSON object with string keys
+caption and image_prompt. Rewrite only the caption to contain
+{min_caption_characters}-{max_caption_characters} characters. Preserve all
+facts, URLs, contact details, dates, and user feedback. Keep image_prompt
+unchanged. Do not invent facts.
+Previous response: {raw[:1800]}
 """
         else:
             raise ValueError(

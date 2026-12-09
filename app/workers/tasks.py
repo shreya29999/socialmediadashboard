@@ -246,7 +246,7 @@ def send_confirmation_task():
                 scheduled_at=scheduled_at,
                 approve_url=approve_url,
                 reject_url=reject_url,
-                post_url=f"{FRONTEND_URL}/posts/{post['id']}/edit",
+                post_url=f"{FRONTEND_URL}/posts/{post['id']}/view",
                 title=post.get("title"),
             )
             if not confirmation_email_sent:
@@ -278,7 +278,7 @@ def send_confirmation_task():
                         reject_url="",
                         hr_status="pending",
                         user_email=owner["email"],
-                        post_url=f"{FRONTEND_URL}/posts/{post['id']}",
+                        post_url=f"{FRONTEND_URL}/posts/{post['id']}/view",
                         decision_ready=False,
                         title=post.get("title"),
                     )
@@ -367,7 +367,7 @@ def escalate_to_admin(post_id: int, hr_status: str, hr_reason: str = None):
             hr_reason=hr_reason,
             user_email=user["email"],
             brand_name="",
-            post_url=f"{FRONTEND_URL}/posts/{post_id}",
+            post_url=f"{FRONTEND_URL}/posts/{post_id}/view",
             title=post.get("title") or post.get("generation_title"),
         )
         if not email_sent:
@@ -387,7 +387,7 @@ def escalate_to_admin(post_id: int, hr_status: str, hr_reason: str = None):
             hr_status=hr_status,
             reason=hr_reason,
             title=post.get("title") or post.get("generation_title"),
-            post_url=f"{FRONTEND_URL}/posts/{post_id}",
+            post_url=f"{FRONTEND_URL}/posts/{post_id}/view",
         )
         create_notification(
             user_id=user["id"],
