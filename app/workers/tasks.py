@@ -286,7 +286,7 @@ def send_confirmation_task():
                         user_id=admin["id"],
                         type="admin_post_scheduled",
                         title="Post scheduled for review",
-                        message=f"A post from {owner['email']} is awaiting HR review.",
+                        message=f"A post from {owner['email']} is awaiting User review.",
                         link="/admin/pending",
                         post_id=post["id"],
                     )
@@ -298,7 +298,7 @@ def send_confirmation_task():
                 link=f"/posts/{post['id']}",
                 post_id=post["id"],
             )
-            logger.info("HR confirmation sent for post %s", post["id"])
+            logger.info("User confirmation sent for post %s", post["id"])
         except Exception:
             if approval_started and not confirmation_email_sent:
                 try:
@@ -312,10 +312,10 @@ def escalate_to_admin(post_id: int, hr_status: str, hr_reason: str = None):
     try:
         post = get_post_by_id(post_id)
         if not post:
-            raise RuntimeError(f"Post {post_id} not found after HR decision")
+            raise RuntimeError(f"Post {post_id} not found after User decision")
         user = get_user_by_id(post["user_id"])
         if not user:
-            raise RuntimeError(f"User for post {post_id} not found after HR decision")
+            raise RuntimeError(f"User for post {post_id} not found after User decision")
 
         if not user.get("admin_id"):
             if hr_status == "approved":
@@ -334,7 +334,7 @@ def escalate_to_admin(post_id: int, hr_status: str, hr_reason: str = None):
         admin = get_user_by_id(user["admin_id"])
         if not admin:
             raise RuntimeError(
-                f"Admin {user['admin_id']} not found after HR decision for post {post_id}"
+                f"Admin {user['admin_id']} not found after User decision for post {post_id}"
             )
 
         raw_token = generate_confirmation_token()
@@ -377,7 +377,7 @@ def escalate_to_admin(post_id: int, hr_status: str, hr_reason: str = None):
             user_id=admin["id"],
             type="admin_approval_requested",
             title="Post awaiting your approval",
-            message=f"A post from {user['email']} needs your final review (HR: {hr_status}).",
+            message=f"A post from {user['email']} needs your final review (User: {hr_status}).",
             link="/admin/pending",
             post_id=post_id,
         )
@@ -392,19 +392,19 @@ def escalate_to_admin(post_id: int, hr_status: str, hr_reason: str = None):
         create_notification(
             user_id=user["id"],
             type="hr_decision",
-            title="HR reviewed your post" if hr_status == "approved" else "HR rejected your post",
+            title="User reviewed your post" if hr_status == "approved" else "User rejected your post",
             message=(
-                "HR approved your post — it's now with your Admin for final review."
+                "User approved your post — it's now with your Admin for final review."
                 if hr_status == "approved"
-                else f"HR rejected your post{f': {hr_reason}' if hr_reason else ''}. It has been escalated to your Admin."
+                else f"User rejected your post{f': {hr_reason}' if hr_reason else ''}. It has been escalated to your Admin."
             ),
             link=f"/posts/{post_id}",
             post_id=post_id,
         )
-        logger.info("Post %s escalated to admin %s (HR: %s)", post_id, admin["id"], hr_status)
+        logger.info("Post %s escalated to admin %s (User: %s)", post_id, admin["id"], hr_status)
     except Exception:
         logger.exception(
-            "Failed to process post %s after HR %s decision",
+            "Failed to process post %s after User %s decision",
             post_id,
             hr_status,
         )

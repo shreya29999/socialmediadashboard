@@ -52,7 +52,7 @@ def hr_approve_dashboard(
     if post["status"] != "awaiting_hr_approval":
         raise HTTPException(
             status_code=400,
-            detail=f"Post is not awaiting HR approval. Current status: {post['status']}",
+            detail=f"Post is not awaiting User approval. Current status: {post['status']}",
         )
 
     mark_token_used(post_id)
@@ -60,7 +60,7 @@ def hr_approve_dashboard(
     escalate_to_admin(post_id, "approved")
 
     return {
-        "message": "HR approved. Post is now waiting for admin final approval.",
+        "message": "User approved. Post is now waiting for admin final approval.",
         "post_id": post_id,
     }
 
@@ -80,7 +80,7 @@ def hr_reject_dashboard(
     if post["status"] != "awaiting_hr_approval":
         raise HTTPException(
             status_code=400,
-            detail=f"Post is not awaiting HR approval. Current status: {post['status']}",
+            detail=f"Post is not awaiting User approval. Current status: {post['status']}",
         )
     reason = req.reason.strip()
     if not reason:
@@ -91,14 +91,14 @@ def hr_reject_dashboard(
     escalate_to_admin(post_id, "rejected", reason)
 
     return {
-        "message": "HR rejected the post.",
+        "message": "User rejected the post.",
         "post_id": post_id,
         "reason": reason,
     }
 
 
 # ============================================================
-# HR APPROVE
+# USER APPROVE
 # ============================================================
 
 @router.get("/{post_id}/hr-approve")
@@ -132,13 +132,13 @@ def hr_approve(
     if post["status"] != "awaiting_hr_approval":
         raise HTTPException(
             status_code=400,
-            detail=f"Post is not awaiting HR approval. Current status: {post['status']}",
+            detail=f"Post is not awaiting User approval. Current status: {post['status']}",
         )
 
-    # Mark HR confirmation token as used
+    # Mark user confirmation token as used
     mark_token_used(post_id)
 
-    # Update HR approval status
+    # Update user approval status
     update_hr_approval(
         post_id,
         "approved",
@@ -147,14 +147,14 @@ def hr_approve(
     escalate_to_admin(post_id, "approved")
 
     return {
-        "message": "HR approved. Post is now waiting for admin final approval.",
+        "message": "User approved. Post is now waiting for admin final approval.",
         "post_id": post_id,
         "scheduled_at": utc_datetime_to_isoformat(post["scheduled_at"]),
     }
 
 
 # ============================================================
-# HR REJECT
+# USER REJECT
 # ============================================================
 
 @router.post("/{post_id}/hr-reject")
@@ -194,7 +194,7 @@ def hr_reject(
     # Mark token as used
     mark_token_used(post_id)
 
-    # Update HR status to rejected
+    # Update user status to rejected
     update_hr_approval(
         post_id,
         "rejected",
@@ -204,7 +204,7 @@ def hr_reject(
     escalate_to_admin(post_id, "rejected", req.reason)
 
     return {
-        "message": "HR rejected the post.",
+        "message": "User rejected the post.",
         "post_id": post_id,
         "reason": req.reason,
     }
@@ -214,7 +214,7 @@ def hr_reject(
 # ADMIN APPROVE
 # ============================================================
 # Kept for compatibility with the existing application.
-# It is no longer part of the normal HR approval flow.
+# It is no longer part of the normal user approval flow.
 # ============================================================
 
 @router.get("/{post_id}/admin-approve")

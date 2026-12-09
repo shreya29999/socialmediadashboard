@@ -65,7 +65,7 @@ def _target_dict(target):
 def get_posts_due_for_confirmation():
     """
     Get scheduled posts that have not yet received
-    an HR approval request.
+    a user approval request.
     """
     with SessionLocal() as db:
         stmt = (

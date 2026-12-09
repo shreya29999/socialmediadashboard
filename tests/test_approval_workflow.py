@@ -240,7 +240,7 @@ def test_hr_approval_escalates_to_admin_and_admin_approval_releases_due_post(
     response = approvals.hr_approve(state["id"], token="hr-token")
 
     assert response["message"] == (
-        "HR approved. Post is now waiting for admin final approval."
+        "User approved. Post is now waiting for admin final approval."
     )
     assert response["scheduled_at"] == "2026-12-01T13:26:00+00:00"
     assert state["status"] == "awaiting_admin_approval"

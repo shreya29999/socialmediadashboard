@@ -57,7 +57,7 @@ def test_admin_approval_email_uses_title_and_preserves_review_state(monkeypatch)
 
     assert sent["subject"] == "Spring campaign"
     assert "Long post copy" not in sent["html_body"]
-    assert "Waiting for HR review" in sent["html_body"]
+    assert "Waiting for User review" in sent["html_body"]
     assert "https://example.com/posts/42" in sent["html_body"]
 
 

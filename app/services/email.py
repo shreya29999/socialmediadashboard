@@ -208,22 +208,22 @@ def send_admin_approval_email(
     safe_user_email = escape_html(user_email)
     safe_brand_name = escape_html(brand_name)
     if hr_status == "approved":
-        hr_decision_html = "<p><strong>HR status:</strong> Approved.</p>"
+        hr_decision_html = "<p><strong>User status:</strong> Approved.</p>"
     elif hr_status == "rejected":
         reason_html = f" — {escape_html(hr_reason)}" if hr_reason else ""
         hr_decision_html = (
-            f"<p><strong>HR status:</strong> Rejected{reason_html}. "
+            f"<p><strong>User status:</strong> Rejected{reason_html}. "
             "You may still make the final decision.</p>"
         )
     else:
-        hr_decision_html = "<p><strong>HR status:</strong> Pending review.</p>"
+        hr_decision_html = "<p><strong>User status:</strong> Pending review.</p>"
     decision_actions = (
         f'''<p>
           <a href="{escape_html(approve_url, quote=True)}" style="background:#27ae60;color:white;padding:10px 18px;text-decoration:none;border-radius:6px;margin-right:10px;">Approve</a>
           <a href="{escape_html(reject_url, quote=True)}" style="background:#e74c3c;color:white;padding:10px 18px;text-decoration:none;border-radius:6px;">Reject</a>
         </p>'''
         if decision_ready else
-        "<p>Waiting for HR review. Decision links will be sent when the post is ready for your approval.</p>"
+        "<p>Waiting for User review. Decision links will be sent when the post is ready for your approval.</p>"
     )
     html_body = f"""
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
@@ -256,10 +256,10 @@ def send_hr_decision_notify_email(
     post_url: str = "",
 ):
     if hr_status == "approved":
-        msg = "HR approved your post. It is now with your Admin for final review."
+        msg = "User approved your post. It is now with your Admin for final review."
         color = "#27ae60"
     else:
-        msg = f"HR rejected your post. It has been sent to your Admin for final review.{f' Reason: {escape_html(reason)}' if reason else ''}"
+        msg = f"User rejected your post. It has been sent to your Admin for final review.{f' Reason: {escape_html(reason)}' if reason else ''}"
         color = "#e74c3c"
 
     safe_title = escape_html(title.strip()) if title and title.strip() else "Post review update"
@@ -274,7 +274,7 @@ def send_hr_decision_notify_email(
         to_email=to_email,
         subject=_subject_for_post(
             title,
-            "📋 Your post has been reviewed by HR",
+            "📋 Your post has been reviewed by User",
         ),
         html_body=html_body
     )
