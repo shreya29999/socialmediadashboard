@@ -51,6 +51,34 @@ def send_email(to_email: str, subject: str, html_body: str):
         return False
 
 
+def send_password_reset_email(
+    to_email: str,
+    reset_url: str,
+    expires_minutes: int = 30,
+) -> bool:
+    safe_reset_url = escape_html(reset_url, quote=True)
+    html_body = f"""
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
+        <h2 style="color: #2c3e50;">Reset your password</h2>
+        <p>We received a request to reset the password for your account.</p>
+        <p>
+            <a href="{safe_reset_url}"
+               style="background: #2563eb; color: white; padding: 10px 18px;
+                      text-decoration: none; border-radius: 6px;">
+               Reset password
+            </a>
+        </p>
+        <p>This link expires in {expires_minutes} minutes and can only be used once.</p>
+        <p>If you did not request a password reset, you can ignore this email.</p>
+    </div>
+    """
+    return send_email(
+        to_email=to_email,
+        subject="Reset your Social Dashboard password",
+        html_body=html_body,
+    )
+
+
 def send_confirmation_email(
     to_email: str,
     post_content: str,

@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -448,3 +448,41 @@ def get_superadmin():
             "address": user.address,
             "created_at": user.created_at,
         }
+
+
+def save_password_reset_token(
+    user_id: int,
+    token_hash: str,
+    expires_at: datetime,
+) -> None:
+    with SessionLocal() as db:
+        db.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(
+                password_reset_token_hash=token_hash,
+                password_reset_expires_at=expires_at,
+            )
+        )
+        db.commit()
+
+
+def reset_user_password(token_hash: str, password_hash: str) -> bool:
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        result = db.execute(
+            update(User)
+            .where(
+                User.password_reset_token_hash == token_hash,
+                User.password_reset_expires_at > now,
+            )
+            .values(
+                password_hash=password_hash,
+                password_reset_token_hash=None,
+                password_reset_expires_at=None,
+            )
+            .returning(User.id)
+        )
+        updated_user_id = result.scalar_one_or_none()
+        db.commit()
+        return updated_user_id is not None

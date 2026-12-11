@@ -20,6 +20,17 @@ class LoginRequest(BaseModel):
     email    : str
     password : str
     role: Literal["user", "admin", "superadmin"]
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8)
+
+
 class RejectRequest(BaseModel):
     token  : str
     reason : Optional[str] = None

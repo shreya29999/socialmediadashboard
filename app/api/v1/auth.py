@@ -1,7 +1,8 @@
 from datetime import datetime, timezone, timedelta
+from urllib.parse import quote
 import httpx
-from fastapi import Query
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import HTMLResponse
 
 from app.api.dependencies import get_current_user
 from app.core.config import (
@@ -14,7 +15,15 @@ from app.core.config import (
     META_LOGIN_CONFIG_ID,
 )
 from app.core.helpers import normalize_email
-from app.core.utils import create_access_token, hash_password, verify_password
+from app.core.config import BASE_URL, FRONTEND_URL
+from app.core.logging import logger
+from app.core.utils import (
+    create_access_token,
+    generate_confirmation_token,
+    hash_password,
+    hash_token,
+    verify_password,
+)
 
 from app.repositories.social_account_repository import (
     get_social_account,
@@ -33,12 +42,21 @@ from app.repositories.user_repository import (
     update_last_login,
     get_admins,
     get_superadmin,
+    save_password_reset_token,
+    reset_user_password,
 )
+from app.services.email import send_password_reset_email
 from app.integrations.admin_utils import resolve_admin_for_signup
 
-from app.schemas.auth import LoginRequest, RegisterRequest
+from app.schemas.auth import (
+    ForgotPasswordRequest,
+    LoginRequest,
+    RegisterRequest,
+    ResetPasswordRequest,
+)
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+PASSWORD_RESET_EXPIRES_MINUTES = 30
 
 
 # ═══════════════════════════════════════════════════════════
@@ -172,6 +190,177 @@ def login(req: LoginRequest):
         "admin_id": user.get("admin_id"),
         "default_brand": default_brand,
     }
+
+
+@router.post("/forgot-password")
+def forgot_password(req: ForgotPasswordRequest):
+    user = get_user_by_email(normalize_email(req.email))
+    if user:
+        if not BASE_URL:
+            logger.error("Password reset email URL is not configured")
+        else:
+            token = generate_confirmation_token()
+            save_password_reset_token(
+                user["id"],
+                hash_token(token),
+                datetime.now(timezone.utc)
+                + timedelta(minutes=PASSWORD_RESET_EXPIRES_MINUTES),
+            )
+            reset_url = (
+                f"{FRONTEND_URL.rstrip('/')}/reset-password"
+                f"?token={quote(token)}"
+            )
+            if not send_password_reset_email(
+                user["email"],
+                reset_url,
+                expires_minutes=PASSWORD_RESET_EXPIRES_MINUTES,
+            ):
+                logger.error("Password reset email delivery failed")
+
+    return {
+        "message": "If an account exists for this email, a password reset link has been sent."
+    }
+
+
+@router.get("/forgot-password", response_class=HTMLResponse)
+def forgot_password_page():
+    return HTMLResponse(
+        """
+        <!doctype html>
+        <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Forgot password</title>
+            <style>
+              body { font-family: Arial, sans-serif; background: #f3f4f6; margin: 0;
+                     min-height: 100vh; display: grid; place-items: center; }
+              main { background: white; padding: 2rem; border-radius: 12px;
+                     width: min(90%, 400px); box-shadow: 0 8px 30px #0001; }
+              label { display: block; margin: 1rem 0 .4rem; }
+              input, button { box-sizing: border-box; width: 100%; padding: .8rem;
+                              border: 1px solid #d1d5db; border-radius: 6px; }
+              button { margin-top: 1.2rem; color: white; background: #2563eb;
+                       border: 0; cursor: pointer; }
+              #message { min-height: 1.5rem; }
+            </style>
+          </head>
+          <body>
+            <main>
+              <h1>Forgot your password?</h1>
+              <p>Enter your account email and we’ll send a reset link if it exists.</p>
+              <form id="forgot-form">
+                <label for="email">Email address</label>
+                <input id="email" type="email" required autocomplete="email">
+                <button type="submit">Send reset link</button>
+              </form>
+              <p id="message" role="status"></p>
+            </main>
+            <script>
+              const form = document.getElementById("forgot-form");
+              const message = document.getElementById("message");
+              form.addEventListener("submit", async (event) => {
+                event.preventDefault();
+                const response = await fetch(window.location.pathname, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    email: document.getElementById("email").value
+                  })
+                });
+                const result = await response.json();
+                message.textContent = result.message || result.detail ||
+                  "Unable to process the request. Please try again.";
+              });
+            </script>
+          </body>
+        </html>
+        """
+    )
+
+
+@router.get("/reset-password", response_class=HTMLResponse)
+def reset_password_page():
+    return HTMLResponse(
+        """
+        <!doctype html>
+        <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Reset password</title>
+            <style>
+              body { font-family: Arial, sans-serif; background: #f3f4f6; margin: 0;
+                     min-height: 100vh; display: grid; place-items: center; }
+              main { background: white; padding: 2rem; border-radius: 12px;
+                     width: min(90%, 400px); box-shadow: 0 8px 30px #0001; }
+              label { display: block; margin: 1rem 0 .4rem; }
+              input, button { box-sizing: border-box; width: 100%; padding: .8rem;
+                              border: 1px solid #d1d5db; border-radius: 6px; }
+              button { margin-top: 1.2rem; color: white; background: #2563eb;
+                       border: 0; cursor: pointer; }
+              #message { min-height: 1.5rem; }
+            </style>
+          </head>
+          <body>
+            <main>
+              <h1>Reset your password</h1>
+              <p>Choose a new password with at least 8 characters.</p>
+              <form id="reset-form">
+                <label for="password">New password</label>
+                <input id="password" type="password" minlength="8" required
+                       autocomplete="new-password">
+                <label for="confirm-password">Confirm new password</label>
+                <input id="confirm-password" type="password" minlength="8" required
+                       autocomplete="new-password">
+                <button type="submit">Update password</button>
+              </form>
+              <p id="message" role="status"></p>
+            </main>
+            <script>
+              const params = new URLSearchParams(window.location.search);
+              const token = params.get("token");
+              window.history.replaceState(null, "", window.location.pathname);
+              const form = document.getElementById("reset-form");
+              const message = document.getElementById("message");
+              if (!token) {
+                form.hidden = true;
+                message.textContent = "This reset link is invalid or has expired.";
+              }
+              form.addEventListener("submit", async (event) => {
+                event.preventDefault();
+                const password = document.getElementById("password").value;
+                const confirmation = document.getElementById("confirm-password").value;
+                if (password !== confirmation) {
+                  message.textContent = "The passwords do not match.";
+                  return;
+                }
+                const response = await fetch(window.location.pathname, {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ token, new_password: password })
+                });
+                const result = await response.json();
+                message.textContent = result.message || result.detail ||
+                  "Unable to reset password. Request a new reset link.";
+                if (response.ok) form.hidden = true;
+              });
+            </script>
+          </body>
+        </html>
+        """
+    )
+
+
+@router.post("/reset-password")
+def reset_password(req: ResetPasswordRequest):
+    if not reset_user_password(hash_token(req.token), hash_password(req.new_password)):
+        raise HTTPException(
+            status_code=400,
+            detail="This reset link is invalid or has expired. Request a new reset link.",
+        )
+
+    return {"message": "Password reset successfully. You can now sign in."}
 # ═══════════════════════════════════════════════════════════
 # ME
 # ═══════════════════════════════════════════════════════════
