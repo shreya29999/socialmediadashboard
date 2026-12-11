@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.models import User, UserProfile
@@ -18,6 +19,13 @@ def create_user(
     timezone: str = "UTC",
 ):
     with SessionLocal() as db:
+        if role == "superadmin":
+            existing = db.execute(
+                select(User).where(User.role == "superadmin")
+            ).first()
+            if existing:
+                raise ValueError("SuperAdmin already exists")
+
         user = User(
             email=email.strip().lower(),
             password_hash=password_hash,
@@ -37,7 +45,13 @@ def create_user(
         )
 
         db.add(profile)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            if role == "superadmin":
+                raise ValueError("SuperAdmin already exists") from exc
+            raise
 
         db.refresh(user)
         db.refresh(profile)

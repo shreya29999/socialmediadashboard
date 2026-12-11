@@ -32,6 +32,7 @@ from app.repositories.user_repository import (
     get_user_by_id,
     update_last_login,
     get_admins,
+    get_superadmin,
 )
 from app.integrations.admin_utils import resolve_admin_for_signup
 
@@ -74,6 +75,18 @@ def _parse_oauth_state(state: str) -> tuple[int, int | None]:
 
 @router.post("/register")
 def register(req: RegisterRequest):
+    if req.role == "superadmin":
+        if get_superadmin():
+            raise HTTPException(
+                status_code=400,
+                detail="SuperAdmin already exists",
+            )
+
+        raise HTTPException(
+            status_code=403,
+            detail="SuperAdmin accounts must be created through the bootstrap endpoint",
+        )
+
     email = normalize_email(req.email)
 
     existing = get_user_by_email(email)

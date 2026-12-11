@@ -123,11 +123,14 @@ def create_superadmin_account(
 
     hashed = hash_password(req.password)
 
-    user = create_user(
-        email,
-        hashed,
-        role="superadmin",
-    )
+    try:
+        user = create_user(
+            email,
+            hashed,
+            role="superadmin",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     token = create_access_token(
         user["id"],
