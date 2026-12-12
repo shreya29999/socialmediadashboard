@@ -108,3 +108,30 @@ def test_update_post_increments_regeneration_count(monkeypatch):
     assert scheduled_post.regeneration_count == 2
     assert template.content_text == "Improved draft"
     assert updated["regeneration_count"] == 2
+
+
+def test_admin_post_listing_includes_posts_from_admin_profile(monkeypatch):
+    from app.repositories import post_repository
+
+    captured = {}
+
+    class FakeSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def execute(self, statement):
+            captured["sql"] = str(
+                statement.compile(compile_kwargs={"literal_binds": True})
+            )
+            return SimpleNamespace(
+                scalars=lambda: SimpleNamespace(all=lambda: [])
+            )
+
+    monkeypatch.setattr(post_repository, "SessionLocal", lambda: FakeSession())
+
+    assert post_repository.get_posts_by_status_for_admin(12) == []
+    assert "users.id = 12" in captured["sql"]
+    assert "users.admin_id = 12" in captured["sql"]

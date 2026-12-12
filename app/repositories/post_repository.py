@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Date, cast, delete, func, select
+from sqlalchemy import Date, cast, delete, func, or_, select
 
 from app.db.models import PostApprovalStage, PostTarget, PostTemplate, ScheduledPost, User, UserProfile
 from app.db.session import SessionLocal
@@ -382,7 +382,7 @@ def get_posts_by_status_for_admin(admin_id: int, status: str | None = None):
             select(ScheduledPost)
             .join(PostTemplate, ScheduledPost.template_id == PostTemplate.id)
             .join(User, PostTemplate.user_id == User.id)
-            .where(User.admin_id == admin_id)
+            .where(or_(User.id == admin_id, User.admin_id == admin_id))
         )
         if status is not None:
             stmt = stmt.where(ScheduledPost.status == status)

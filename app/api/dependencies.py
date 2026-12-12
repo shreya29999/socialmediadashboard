@@ -111,6 +111,10 @@ def can_access_resource(resource_user_id: int, current_user: dict) -> bool:
         return True
 
     if actor["role"] == "admin":
+        # Admins own posts created from their own account as well as manage
+        # posts created by users assigned to them.
+        if resource_user_id == actor["id"]:
+            return True
         owner = get_user_by_id(resource_user_id)
         return bool(owner and owner.get("admin_id") == actor["id"])
 

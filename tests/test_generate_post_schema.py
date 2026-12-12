@@ -19,6 +19,33 @@ def test_generate_post_request_allows_regeneration_with_only_post_id():
     assert request.platforms is None
 
 
+def test_admin_generates_ai_post_for_their_own_profile(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from app.api.v1 import posts
+
+    queued = {}
+    monkeypatch.setattr(
+        posts.generate_post_task,
+        "delay",
+        lambda **kwargs: queued.update(kwargs) or SimpleNamespace(id="task-admin"),
+    )
+
+    response = asyncio.run(
+        posts.generate_ai_post(
+            GeneratePostRequest(
+                title="A new campaign",
+                platforms=["linkedin"],
+            ),
+            current_user={"user_id": 12, "role": "admin"},
+        )
+    )
+
+    assert queued["user_id"] == 12
+    assert response["task_id"] == "task-admin"
+
+
 def test_regeneration_uses_saved_title_and_platforms(monkeypatch):
     import asyncio
     from types import SimpleNamespace

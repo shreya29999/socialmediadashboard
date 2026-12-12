@@ -113,7 +113,27 @@ def get_user_profile(user_id: int):
             select(UserProfile).where(UserProfile.user_id == user_id)
         ).scalar_one_or_none()
         if not profile:
-            return None
+            # Older accounts (including admins created before profiles were
+            # provisioned automatically) may not have a profile row. Post
+            # generation still needs the profile-shaped settings dict, so
+            # create the same empty profile used for new accounts.
+            if not db.get(User, user_id):
+                return None
+
+            profile = UserProfile(user_id=user_id)
+            db.add(profile)
+            try:
+                db.commit()
+            except IntegrityError:
+                # Another request may have created it after our initial read.
+                db.rollback()
+                profile = db.execute(
+                    select(UserProfile).where(UserProfile.user_id == user_id)
+                ).scalar_one_or_none()
+                if not profile:
+                    raise
+            else:
+                db.refresh(profile)
         return {
             "id": profile.id,
             "user_id": profile.user_id,
