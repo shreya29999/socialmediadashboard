@@ -1,4 +1,5 @@
 from datetime import datetime, timezone, timedelta
+from html import escape
 from urllib.parse import quote
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -43,9 +44,15 @@ from app.repositories.user_repository import (
     get_admins,
     get_superadmin,
     save_password_reset_token,
+    save_password_reset_approval_request,
+    approve_password_reset_request,
+    reject_password_reset_request,
     reset_user_password,
 )
-from app.services.email import send_password_reset_email
+from app.services.email import (
+    send_password_reset_email,
+    send_password_reset_approval_email,
+)
 from app.integrations.admin_utils import resolve_admin_for_signup
 
 from app.schemas.auth import (
@@ -57,6 +64,7 @@ from app.schemas.auth import (
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 PASSWORD_RESET_EXPIRES_MINUTES = 30
+PASSWORD_RESET_APPROVAL_EXPIRES_HOURS = 24
 
 
 # ═══════════════════════════════════════════════════════════
@@ -202,30 +210,228 @@ def login(req: LoginRequest):
 def forgot_password(req: ForgotPasswordRequest):
     user = get_user_by_email(normalize_email(req.email))
     if user:
-        if not BASE_URL:
-            logger.error("Password reset email URL is not configured")
-        else:
-            token = generate_confirmation_token()
-            save_password_reset_token(
-                user["id"],
-                hash_token(token),
-                datetime.now(timezone.utc)
-                + timedelta(minutes=PASSWORD_RESET_EXPIRES_MINUTES),
-            )
-            reset_url = (
-                f"{FRONTEND_URL.rstrip('/')}/reset-password"
-                f"?token={quote(token)}"
-            )
-            if not send_password_reset_email(
-                user["email"],
-                reset_url,
-                expires_minutes=PASSWORD_RESET_EXPIRES_MINUTES,
+        if user.get("role") in {"admin", "superadmin"}:
+            if not BASE_URL:
+                logger.error("Password reset email URL is not configured")
+            else:
+                token = generate_confirmation_token()
+                save_password_reset_token(
+                    user["id"],
+                    hash_token(token),
+                    datetime.now(timezone.utc)
+                    + timedelta(minutes=PASSWORD_RESET_EXPIRES_MINUTES),
+                )
+                reset_url = (
+                    f"{FRONTEND_URL.rstrip('/')}/reset-password"
+                    f"?token={quote(token)}"
+                )
+                if not send_password_reset_email(
+                    user["email"],
+                    reset_url,
+                    expires_minutes=PASSWORD_RESET_EXPIRES_MINUTES,
+                ):
+                    logger.error("Password reset email delivery failed")
+        elif user.get("role") == "user":
+            admin = get_user_by_id(user.get("admin_id")) if user.get("admin_id") else None
+            if not BASE_URL:
+                logger.error("Password reset approval URL is not configured")
+            elif (
+                admin
+                and admin.get("role") == "admin"
+                and admin.get("is_active", True)
+                and admin.get("deleted_at") is None
             ):
-                logger.error("Password reset email delivery failed")
+                token = generate_confirmation_token()
+                save_password_reset_approval_request(
+                    user["id"],
+                    admin["id"],
+                    hash_token(token),
+                    datetime.now(timezone.utc)
+                    + timedelta(hours=PASSWORD_RESET_APPROVAL_EXPIRES_HOURS),
+                )
+                approval_url = (
+                    f"{BASE_URL.rstrip('/')}/auth/password-reset-approval"
+                    f"?token={quote(token)}"
+                )
+                if not send_password_reset_approval_email(
+                    admin["email"], user["email"], approval_url
+                ):
+                    logger.error("Password reset approval email delivery failed")
+            else:
+                logger.warning(
+                    "Password reset requested for user without an active assigned admin | user_id=%s",
+                    user["id"],
+                )
 
     return {
-        "message": "If an account exists for this email, a password reset link has been sent."
+        "message": "If an account exists for this email, we will email the next steps."
     }
+
+
+@router.get("/password-reset-approval", response_class=HTMLResponse)
+def password_reset_approval_page(token: str = Query(..., min_length=1, max_length=128)):
+    safe_token = escape(token, quote=True)
+    return HTMLResponse(
+        f"""<!doctype html>
+        <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <meta name="color-scheme" content="light">
+            <title>Password reset approval</title>
+            <style>
+              * {{ box-sizing: border-box; }}
+              body {{
+                margin: 0;
+                min-height: 100vh;
+                display: grid;
+                place-items: center;
+                padding: 24px;
+                color: #172033;
+                background:
+                  radial-gradient(ellipse at 12% 8%, #dbeafe 0, transparent 40%),
+                  radial-gradient(ellipse at 90% 90%, #ede9fe 0, transparent 38%),
+                  #f5f7fb;
+                font-family: Inter, ui-sans-serif, system-ui, -apple-system,
+                  BlinkMacSystemFont, "Segoe UI", sans-serif;
+              }}
+              main {{
+                width: min(100%, 480px);
+                padding: 36px;
+                border: 1px solid #e7eaf0;
+                border-radius: 22px;
+                background: rgba(255, 255, 255, .96);
+                box-shadow: 0 24px 70px rgba(31, 45, 80, .12);
+              }}
+              .icon {{
+                width: 54px;
+                height: 54px;
+                display: grid;
+                place-items: center;
+                margin-bottom: 24px;
+                border: 1px solid #dbeafe;
+                border-radius: 16px;
+                color: #2563eb;
+                background: #eff6ff;
+              }}
+              .eyebrow {{
+                margin: 0 0 8px;
+                color: #64748b;
+                font-size: 12px;
+                font-weight: 700;
+                letter-spacing: .1em;
+                text-transform: uppercase;
+              }}
+              h1 {{ margin: 0; font-size: clamp(25px, 5vw, 32px); letter-spacing: -.04em; }}
+              .description {{
+                margin: 12px 0 26px;
+                color: #64748b;
+                font-size: 15px;
+                line-height: 1.65;
+              }}
+              .actions {{ display: grid; gap: 12px; }}
+              button {{
+                width: 100%;
+                min-height: 48px;
+                padding: 12px 18px;
+                border: 1px solid transparent;
+                border-radius: 11px;
+                font: inherit;
+                font-size: 15px;
+                font-weight: 650;
+                cursor: pointer;
+                transition: transform .15s ease, box-shadow .15s ease,
+                  background .15s ease;
+              }}
+              button:hover {{ transform: translateY(-1px); }}
+              button:focus-visible {{ outline: 3px solid #93c5fd; outline-offset: 3px; }}
+              .approve {{ color: white; background: #2563eb; box-shadow: 0 8px 18px #2563eb30; }}
+              .approve:hover {{ background: #1d4ed8; }}
+              .reject {{ color: #475569; border-color: #e2e8f0; background: white; }}
+              .reject:hover {{ background: #f8fafc; }}
+              .note {{
+                margin: 22px 0 0;
+                padding-top: 18px;
+                border-top: 1px solid #eef0f4;
+                color: #94a3b8;
+                font-size: 12px;
+                line-height: 1.6;
+              }}
+              @media (max-width: 480px) {{ main {{ padding: 28px 22px; }} }}
+              @media (prefers-reduced-motion: reduce) {{ button {{ transition: none; }} }}
+            </style>
+          </head>
+          <body>
+            <main>
+              <div class="icon" aria-hidden="true">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none"
+                     stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+                     stroke-linejoin="round">
+                  <rect x="3" y="5" width="18" height="14" rx="2"></rect>
+                  <path d="m4 7 8 6 8-6"></path>
+                  <path d="M8 3.5h8"></path>
+                </svg>
+              </div>
+              <p class="eyebrow">Account security</p>
+              <h1>Password reset request</h1>
+              <p class="description">
+                A user on your team asked to reset their password. Choose whether
+                to approve or reject this request.
+              </p>
+              <div class="actions">
+                <form method="post" action="/auth/password-reset-approval/approve?token={safe_token}">
+                  <button class="approve" type="submit">Approve and send reset link</button>
+                </form>
+                <form method="post" action="/auth/password-reset-approval/reject?token={safe_token}">
+                  <button class="reject" type="submit">Reject request</button>
+                </form>
+              </div>
+              <p class="note">
+                Approving sends a separate, time-limited password reset link to the
+                user. Opening this page alone does not approve the request.
+              </p>
+            </main>
+          </body>
+        </html>"""
+    )
+
+
+@router.post("/password-reset-approval/{decision}", response_class=HTMLResponse)
+def decide_password_reset(decision: str, token: str = Query(..., min_length=1, max_length=128)):
+    if decision not in {"approve", "reject"}:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    token_hash = hash_token(token)
+    if decision == "reject":
+        if not reject_password_reset_request(token_hash):
+            return HTMLResponse(
+                "<h1>Request unavailable</h1><p>This request is invalid, expired, or already handled.</p>",
+                status_code=400,
+            )
+        return HTMLResponse("<h1>Password reset request rejected</h1><p>No reset link was sent.</p>")
+
+    reset_token = generate_confirmation_token()
+    user_email = approve_password_reset_request(
+        token_hash,
+        hash_token(reset_token),
+        datetime.now(timezone.utc) + timedelta(minutes=PASSWORD_RESET_EXPIRES_MINUTES),
+    )
+    if not user_email:
+        return HTMLResponse(
+            "<h1>Request unavailable</h1><p>This request is invalid, expired, or already handled.</p>",
+            status_code=400,
+        )
+
+    reset_url = f"{FRONTEND_URL.rstrip('/')}/reset-password?token={quote(reset_token)}"
+    if not send_password_reset_email(
+        user_email, reset_url, expires_minutes=PASSWORD_RESET_EXPIRES_MINUTES
+    ):
+        logger.error("Approved password reset email delivery failed")
+        return HTMLResponse(
+            "<h1>Approval recorded</h1><p>The reset email could not be delivered. Ask the user to submit a new request.</p>",
+            status_code=502,
+        )
+    return HTMLResponse("<h1>Password reset approved</h1><p>A reset link has been sent to the user.</p>")
 
 
 @router.get("/forgot-password", response_class=HTMLResponse)
@@ -254,7 +460,7 @@ def forgot_password_page():
           <body>
             <main>
               <h1>Forgot your password?</h1>
-              <p>Enter your account email and we’ll send a reset link if it exists.</p>
+              <p>Enter your account email and we’ll email the next steps if it exists.</p>
               <form id="forgot-form">
                 <label for="email">Email address</label>
                 <input id="email" type="email" required autocomplete="email">

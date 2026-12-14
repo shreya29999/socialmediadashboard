@@ -677,6 +677,77 @@ def save_password_reset_token(
         db.commit()
 
 
+def save_password_reset_approval_request(
+    user_id: int,
+    admin_id: int,
+    token_hash: str,
+    expires_at: datetime,
+) -> None:
+    with SessionLocal() as db:
+        db.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(
+                password_reset_token_hash=None,
+                password_reset_expires_at=None,
+                password_reset_approval_token_hash=token_hash,
+                password_reset_approval_expires_at=expires_at,
+                password_reset_approval_admin_id=admin_id,
+            )
+        )
+        db.commit()
+
+
+def approve_password_reset_request(
+    approval_token_hash: str,
+    reset_token_hash: str,
+    reset_expires_at: datetime,
+) -> str | None:
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        result = db.execute(
+            update(User)
+            .where(
+                User.password_reset_approval_token_hash == approval_token_hash,
+                User.password_reset_approval_expires_at > now,
+                User.password_reset_approval_admin_id == User.admin_id,
+            )
+            .values(
+                password_reset_approval_token_hash=None,
+                password_reset_approval_expires_at=None,
+                password_reset_approval_admin_id=None,
+                password_reset_token_hash=reset_token_hash,
+                password_reset_expires_at=reset_expires_at,
+            )
+            .returning(User.email)
+        )
+        email = result.scalar_one_or_none()
+        db.commit()
+        return email
+
+
+def reject_password_reset_request(approval_token_hash: str) -> bool:
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        result = db.execute(
+            update(User)
+            .where(
+                User.password_reset_approval_token_hash == approval_token_hash,
+                User.password_reset_approval_expires_at > now,
+                User.password_reset_approval_admin_id == User.admin_id,
+            )
+            .values(
+                password_reset_approval_token_hash=None,
+                password_reset_approval_expires_at=None,
+                password_reset_approval_admin_id=None,
+            )
+            .returning(User.id)
+        )
+        rejected = result.scalar_one_or_none() is not None
+        db.commit()
+        return rejected
+
+
 def reset_user_password(token_hash: str, password_hash: str) -> bool:
     now = datetime.now(timezone.utc)
     with SessionLocal() as db:

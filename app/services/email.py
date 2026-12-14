@@ -79,6 +79,29 @@ def send_password_reset_email(
     )
 
 
+def send_password_reset_approval_email(
+    admin_email: str,
+    user_email: str,
+    approval_url: str,
+) -> bool:
+    html_body = f"""
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
+        <h2 style="color: #2c3e50;">Password reset approval requested</h2>
+        <p>{escape_html(user_email)} requested permission to reset their password.</p>
+        <p><a href="{escape_html(approval_url, quote=True)}"
+           style="background: #2563eb; color: white; padding: 10px 18px;
+                  text-decoration: none; border-radius: 6px;">Review request</a></p>
+        <p>You can approve or reject the request on the review page. If approved,
+           the user will receive a separate password reset link.</p>
+    </div>
+    """
+    return send_email(
+        to_email=admin_email,
+        subject="Password reset approval requested",
+        html_body=html_body,
+    )
+
+
 def send_confirmation_email(
     to_email: str,
     post_content: str,

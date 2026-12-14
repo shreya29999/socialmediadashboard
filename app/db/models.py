@@ -66,6 +66,9 @@ class User(Base):
     address: Mapped[str | None] = mapped_column(String(255), nullable=True)
     password_reset_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     password_reset_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    password_reset_approval_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    password_reset_approval_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    password_reset_approval_admin_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     admin = relationship("User", remote_side="User.id", uselist=False)
     brand_memberships = relationship(
         "UserBrand",

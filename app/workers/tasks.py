@@ -627,8 +627,19 @@ def publish_post_task(self, post_id: int):
         # ---------------------------------------------------------
 
         user = get_user_by_id(post["user_id"])
-        published_at = datetime.now(timezone.utc).strftime(
-            "%B %d, %Y at %I:%M %p UTC"
+        utc_timezone_names = {"UTC", "ETC/UTC", "GMT", "ETC/GMT", "UCT", "Z"}
+        published_timezone = next(
+            (
+                candidate
+                for candidate in (user.get("timezone"), post.get("timezone"))
+                if candidate and candidate.strip().upper() not in utc_timezone_names
+            ),
+            "Asia/Kolkata",
+        )
+        published_at = format_schedule_for_email(
+            datetime.now(timezone.utc),
+            published_timezone,
+            include_utc=False,
         )
 
         if success_platforms and not failed_platforms:
