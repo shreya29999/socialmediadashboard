@@ -1,5 +1,5 @@
-from typing import Optional
-from pydantic import BaseModel
+from typing import Literal, Optional
+from pydantic import BaseModel, ConfigDict, Field
 
 class CreateAdminRequest(BaseModel):
     email        : str
@@ -7,3 +7,13 @@ class CreateAdminRequest(BaseModel):
     invite_code  : Optional[str] = None
     org_name     : str
     address      : Optional[str] = None
+
+
+class AccountStatusUpdate(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+    is_active: bool = Field(alias="isActive")
+
+
+class AccountRoleUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["USER", "ADMIN", "user", "admin"]

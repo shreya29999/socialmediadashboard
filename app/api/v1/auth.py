@@ -140,7 +140,8 @@ def register(req: RegisterRequest):
 
     token = create_access_token(
         user["id"],
-        user["email"]
+        user["email"],
+        user.get("auth_version", 0),
     )
 
     return {
@@ -175,9 +176,14 @@ def login(req: LoginRequest):
             detail=f"This account is not registered as {req.role}",
         )
 
+    if not user.get("is_active", True) or user.get("deleted_at") is not None:
+        raise HTTPException(status_code=403, detail="This account is inactive or unavailable")
+
     update_last_login(user["id"])
 
-    token = create_access_token(user["id"], user["email"])
+    token = create_access_token(
+        user["id"], user["email"], user.get("auth_version", 0)
+    )
 
     default_brand = get_default_brand(user["id"])
 

@@ -55,6 +55,9 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     timezone: Mapped[str] = mapped_column(String(100), default="UTC")
     role: Mapped[str] = mapped_column(String(20), default="user")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    auth_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     admin_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     invite_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
@@ -63,7 +66,6 @@ class User(Base):
     address: Mapped[str | None] = mapped_column(String(255), nullable=True)
     password_reset_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     password_reset_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
-
     admin = relationship("User", remote_side="User.id", uselist=False)
     brand_memberships = relationship(
         "UserBrand",
@@ -475,4 +477,20 @@ class Notification(Base):
     link: Mapped[str | None] = mapped_column(Text, nullable=True)
     post_id: Mapped[int | None] = mapped_column(ForeignKey("scheduled_posts.id", ondelete="SET NULL"), nullable=True)
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
+class AccountManagementAuditLog(Base):
+    __tablename__ = "account_management_audit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    actor_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    actor_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    target_user_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    target_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    action: Mapped[str] = mapped_column(String(50), nullable=False)
+    old_value: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    new_value: Mapped[str | None] = mapped_column(String(100), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)

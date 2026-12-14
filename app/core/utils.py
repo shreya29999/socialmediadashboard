@@ -21,10 +21,11 @@ JWT_ALGORITHM  = os.getenv("JWT_ALGORITHM", "HS256")
 JWT_EXPIRE_MIN = int(os.getenv("JWT_EXPIRE_MINUTES", 1440))
 
 
-def create_access_token(user_id: int, email: str) -> str:
+def create_access_token(user_id: int, email: str, auth_version: int = 0) -> str:
     payload = {
         "sub"   : str(user_id),
         "email" : email,
+        "auth_version": auth_version,
         "exp"   : datetime.now(timezone.utc) + timedelta(minutes=JWT_EXPIRE_MIN)
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
@@ -35,9 +36,10 @@ def verify_access_token(token: str) -> Optional[dict]:
         payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
         return {
             "user_id" : int(payload.get("sub")),
-            "email"   : payload.get("email")
+            "email"   : payload.get("email"),
+            "auth_version": int(payload.get("auth_version", 0)),
         }
-    except JWTError:
+    except (JWTError, TypeError, ValueError):
         return None
 
 def generate_confirmation_token() -> str:

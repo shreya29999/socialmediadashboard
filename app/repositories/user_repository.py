@@ -1,10 +1,17 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.db.models import User, UserProfile
+from app.db.models import (
+    AccountManagementAuditLog,
+    PostTemplate,
+    ScheduledPost,
+    SocialAccount,
+    User,
+    UserProfile,
+)
 from app.db.session import SessionLocal
 
 
@@ -65,6 +72,9 @@ def create_user(
             "timezone": user.timezone,
             "org_name": user.org_name,
             "address": user.address,
+            "is_active": user.is_active,
+            "auth_version": user.auth_version,
+            "deleted_at": user.deleted_at,
         }
 
 
@@ -87,6 +97,9 @@ def get_user_by_email(email: str):
             "created_at": user.created_at,
             "org_name": user.org_name,
             "address": user.address,
+            "is_active": user.is_active,
+            "auth_version": user.auth_version,
+            "deleted_at": user.deleted_at,
         }
 
 
@@ -104,7 +117,184 @@ def get_user_by_id(user_id: int):
             "invite_code": user.invite_code,
             "last_login_at": user.last_login_at,
             "created_at": user.created_at,
+            "is_active": user.is_active,
+            "auth_version": user.auth_version,
+            "deleted_at": user.deleted_at,
         }
+
+
+def _add_account_audit(db, actor: User, target: User, action: str,
+                       old_value: str | None, new_value: str | None):
+    db.add(AccountManagementAuditLog(
+        actor_user_id=actor.id,
+        actor_email=actor.email,
+        target_user_id=target.id,
+        target_email=target.email,
+        action=action,
+        old_value=old_value,
+        new_value=new_value,
+    ))
+
+
+def _managed_account(db, target_user_id: int):
+    target = db.execute(
+        select(User).where(User.id == target_user_id).with_for_update()
+    ).scalar_one_or_none()
+    return target if target and target.deleted_at is None and target.role in {"user", "admin"} else None
+
+
+def set_account_active(actor_user_id: int, target_user_id: int, is_active: bool):
+    with SessionLocal() as db:
+        actor = db.get(User, actor_user_id)
+        target = _managed_account(db, target_user_id)
+        if not actor or actor.role != "superadmin" or actor.deleted_at is not None or not actor.is_active or not target:
+            return None
+        previous = target.is_active
+        if previous == is_active:
+            return {"id": target.id, "email": target.email, "role": target.role, "is_active": target.is_active}
+        if previous != is_active:
+            target.is_active = is_active
+            target.auth_version += 1
+            _add_account_audit(
+                db, actor, target,
+                f"{target.role.upper()}_{'ACTIVATED' if is_active else 'DEACTIVATED'}",
+                "active" if previous else "inactive",
+                "active" if is_active else "inactive",
+            )
+            db.commit()
+        return {"id": target.id, "email": target.email, "role": target.role,
+                "is_active": target.is_active}
+
+
+def set_account_role(actor_user_id: int, target_user_id: int, role: str):
+    if role not in {"user", "admin"}:
+        return None
+    with SessionLocal() as db:
+        actor = db.get(User, actor_user_id)
+        target = _managed_account(db, target_user_id)
+        if not actor or actor.role != "superadmin" or actor.deleted_at is not None or not actor.is_active or not target:
+            return None
+        previous = target.role
+        if previous == role:
+            return {"id": target.id, "email": target.email, "role": target.role, "is_active": target.is_active}
+        if not ((previous, role) in {("user", "admin"), ("admin", "user")}):
+            return None
+        if role == "admin":
+            target.admin_id = None
+        elif previous == "admin":
+            db.execute(update(User).where(User.admin_id == target.id).values(admin_id=None))
+        target.role = role
+        target.auth_version += 1
+        action = "USER_UPGRADED_TO_ADMIN" if role == "admin" else "ADMIN_DOWNGRADED_TO_USER"
+        _add_account_audit(db, actor, target, action, previous, role)
+        db.commit()
+        return {"id": target.id, "email": target.email, "role": target.role,
+                "is_active": target.is_active}
+
+
+def delete_managed_account(actor_user_id: int, target_user_id: int):
+    with SessionLocal() as db:
+        actor = db.get(User, actor_user_id)
+        target = _managed_account(db, target_user_id)
+        if not actor or actor.role != "superadmin" or actor.deleted_at is not None or not actor.is_active or not target:
+            return None
+        result = {"id": target.id, "email": target.email, "role": target.role}
+        if target.id == actor.id:
+            return None
+        target.deleted_at = datetime.now(timezone.utc)
+        target.is_active = False
+        target.auth_version += 1
+        target.password_reset_token_hash = None
+        target.password_reset_expires_at = None
+        if target.role == "admin":
+            db.execute(update(User).where(User.admin_id == target.id).values(admin_id=None))
+        _add_account_audit(db, actor, target, f"{target.role.upper()}_DELETED", target.role, None)
+        db.commit()
+        return result
+
+
+def list_managed_accounts(page: int = 1, limit: int = 10, role: str | None = None,
+                          status: str | None = None, search: str | None = None):
+    with SessionLocal() as db:
+        filters = [User.role.in_(("user", "admin")), User.deleted_at.is_(None)]
+        if role:
+            filters.append(User.role == role)
+        if status:
+            filters.append(User.is_active.is_(status == "ACTIVE"))
+        if search:
+            term = f"%{search.strip()}%"
+            filters.append(or_(User.email.ilike(term), User.org_name.ilike(term), UserProfile.brand_name.ilike(term)))
+        total = db.scalar(
+            select(func.count(func.distinct(User.id)))
+            .outerjoin(UserProfile, UserProfile.user_id == User.id)
+            .where(*filters)
+        ) or 0
+        rows = db.execute(
+            select(
+                User,
+                UserProfile.persona,
+                UserProfile.industry,
+                UserProfile.brand_name,
+                select(func.count(PostTemplate.id))
+                .where(PostTemplate.user_id == User.id)
+                .scalar_subquery().label("total_templates"),
+                select(func.count(ScheduledPost.id))
+                .join(PostTemplate, ScheduledPost.template_id == PostTemplate.id)
+                .where(PostTemplate.user_id == User.id)
+                .scalar_subquery().label("total_posts"),
+            )
+            .outerjoin(UserProfile, UserProfile.user_id == User.id)
+            .where(*filters)
+            .order_by(User.created_at.desc(), User.id)
+            .offset((page - 1) * limit)
+            .limit(limit)
+        ).all()
+        result = []
+        for user, persona, industry, brand_name, template_count, post_count in rows:
+            platforms = db.execute(
+                select(SocialAccount.platform).where(SocialAccount.user_id == user.id)
+            ).scalars().all()
+            result.append({
+                "id": user.id, "email": user.email, "role": user.role,
+                "is_active": user.is_active, "admin_id": user.admin_id,
+                "org_name": user.org_name, "address": user.address,
+                "name": user.org_name or brand_name, "last_login_at": user.last_login_at,
+                "created_at": user.created_at, "persona": persona,
+                "industry": industry, "brand_name": brand_name,
+                "connected_platforms": platforms,
+                "total_templates": template_count or 0, "total_posts": post_count or 0,
+            })
+        return result, total
+
+
+def get_managed_account(user_id: int):
+    with SessionLocal() as db:
+        user = db.get(User, user_id)
+        if not user or user.deleted_at is not None or user.role not in {"user", "admin"}:
+            return None
+        profile = db.execute(
+            select(UserProfile).where(UserProfile.user_id == user_id)
+        ).scalar_one_or_none()
+        platforms = db.execute(
+            select(SocialAccount.platform).where(SocialAccount.user_id == user_id)
+        ).scalars().all()
+        total_templates = db.scalar(
+            select(func.count(PostTemplate.id)).where(PostTemplate.user_id == user_id)
+        ) or 0
+        total_posts = db.scalar(
+            select(func.count(ScheduledPost.id))
+            .join(PostTemplate, ScheduledPost.template_id == PostTemplate.id)
+            .where(PostTemplate.user_id == user_id)
+        ) or 0
+        return {"id": user.id, "email": user.email, "role": user.role,
+                "is_active": user.is_active, "admin_id": user.admin_id,
+                "org_name": user.org_name, "address": user.address,
+                "created_at": user.created_at, "last_login_at": user.last_login_at,
+                "persona": profile.persona if profile else None,
+                "industry": profile.industry if profile else None,
+                "brand_name": profile.brand_name if profile else None,
+                "connected_platforms": platforms, "total_templates": total_templates,
+                "total_posts": total_posts}
 
 
 def get_user_profile(user_id: int):

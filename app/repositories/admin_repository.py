@@ -47,6 +47,7 @@ def get_all_users():
                     .where(PostTemplate.user_id == User.id)
                     .scalar_subquery()
                 ).label("total_posts"),
+                User.is_active,
             )
             .outerjoin(UserProfile, UserProfile.user_id == User.id)
             .where(User.role != "superadmin")
@@ -73,6 +74,7 @@ def get_all_users():
                 "connected_platforms": connected_platforms,
                 "total_templates": row[9] or 0,
                 "total_posts": row[10] or 0,
+                "is_active": row[11],
             })
         return result
 
@@ -101,6 +103,7 @@ def get_users_for_admin(admin_id: int):
                     .where(PostTemplate.user_id == User.id)
                     .scalar_subquery()
                 ).label("total_posts"),
+                User.is_active,
             )
             .outerjoin(UserProfile, UserProfile.user_id == User.id)
             .where(User.admin_id == admin_id, User.role != "superadmin")
@@ -127,6 +130,7 @@ def get_users_for_admin(admin_id: int):
                 "connected_platforms": connected_platforms,
                 "total_templates": row[9] or 0,
                 "total_posts": row[10] or 0,
+                "is_active": row[11],
             })
         return result
 

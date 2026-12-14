@@ -1,23 +1,29 @@
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi import Query
 
 from app.api.dependencies import get_current_superadmin
 from app.core.helpers import normalize_email
 from app.core.utils import create_access_token, hash_password
-from app.repositories.admin_repository import (
-    get_admin_overview_detail,
-    get_admins_overview,
-    get_all_users,
-)
+from app.repositories.admin_repository import get_admin_overview_detail, get_admins_overview
 from app.repositories.post_repository import get_all_posts_for_superadmin
 from app.repositories.user_repository import (
     create_user,
+    delete_managed_account,
     get_superadmin,
     get_user_by_email,
+    get_managed_account,
+    list_managed_accounts,
+    set_account_active,
+    set_account_role,
 )
 from app.schemas.auth import RegisterRequest
-from app.schemas.superadmin import CreateAdminRequest
+from app.schemas.superadmin import (
+    AccountRoleUpdate,
+    AccountStatusUpdate,
+    CreateAdminRequest,
+)
 
 
 router = APIRouter(
@@ -135,6 +141,7 @@ def create_superadmin_account(
     token = create_access_token(
         user["id"],
         user["email"],
+        user.get("auth_version", 0),
     )
 
     return {
@@ -146,14 +153,97 @@ def create_superadmin_account(
 
 @router.get("/users")
 def superadmin_get_users(
+    page: int = Query(1, ge=1),
+    limit: int = Query(10, ge=1, le=100),
+    role: Optional[str] = None,
+    status: Optional[str] = None,
+    search: Optional[str] = None,
     current_user: dict = Depends(get_current_superadmin),
 ):
-    users = get_all_users()
+    if role and role.upper() not in {"USER", "ADMIN"}:
+        raise HTTPException(status_code=400, detail="role must be USER or ADMIN")
+    if status and status.upper() not in {"ACTIVE", "INACTIVE"}:
+        raise HTTPException(status_code=400, detail="status must be ACTIVE or INACTIVE")
+    users, total = list_managed_accounts(
+        page, limit, role.lower() if role else None,
+        status.upper() if status else None, search,
+    )
 
     return {
         "users": users,
-        "total": len(users) if users else 0,
+        "total": total,
+        "page": page,
+        "limit": limit,
     }
+
+
+@router.get("/users/{user_id}")
+def superadmin_get_user_detail(
+    user_id: str,
+    current_user: dict = Depends(get_current_superadmin),
+):
+    parsed_user_id = _parse_user_id(user_id)
+    user = get_managed_account(parsed_user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User or Admin account not found")
+    return user
+
+
+@router.patch("/users/{user_id}/status")
+def superadmin_set_user_status(
+    user_id: str,
+    req: AccountStatusUpdate,
+    current_user: dict = Depends(get_current_superadmin),
+):
+    result = set_account_active(current_user["user_id"], _parse_user_id(user_id), req.is_active)
+    if not result:
+        raise HTTPException(status_code=404, detail="User or Admin account not found")
+    return result
+
+
+@router.patch("/users/{user_id}/role")
+def superadmin_set_user_role(
+    user_id: str,
+    req: AccountRoleUpdate,
+    current_user: dict = Depends(get_current_superadmin),
+):
+    parsed_user_id = _parse_user_id(user_id)
+    requested_role = req.role.lower()
+    if parsed_user_id == current_user["user_id"] and requested_role == "user":
+        raise HTTPException(status_code=409, detail="You cannot downgrade your own account")
+    target = get_managed_account(parsed_user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="User or Admin account not found")
+    if target["role"] == requested_role:
+        raise HTTPException(status_code=400, detail="Account already has this role")
+    result = set_account_role(current_user["user_id"], parsed_user_id, requested_role)
+    if not result:
+        raise HTTPException(status_code=404, detail="User or Admin account not found")
+    return result
+
+
+@router.delete("/users/{user_id}")
+def superadmin_delete_user(
+    user_id: str,
+    current_user: dict = Depends(get_current_superadmin),
+):
+    parsed_user_id = _parse_user_id(user_id)
+    if parsed_user_id == current_user["user_id"]:
+        raise HTTPException(status_code=409, detail="You cannot delete your own account")
+    result = delete_managed_account(current_user["user_id"], parsed_user_id)
+    if not result:
+        raise HTTPException(status_code=404, detail="User or Admin account not found")
+    return {"message": "Account deleted", "user": result}
+
+
+def _parse_user_id(user_id: str) -> int:
+    try:
+        parsed = int(user_id)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid user ID") from exc
+    if parsed < 1:
+        raise HTTPException(status_code=400, detail="Invalid user ID")
+    return parsed
 
 
 @router.get("/posts")
