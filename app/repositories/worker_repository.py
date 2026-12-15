@@ -12,6 +12,17 @@ from app.db.models import (
     User,
 )
 from app.db.session import SessionLocal
+from app.infrastructure.response_cache import invalidate_user_dashboard_cache
+
+
+def _invalidate_post_dashboard_cache(db, post_id: int) -> None:
+    get_record = getattr(db, "get", None)
+    if get_record is None:
+        return
+    post = get_record(ScheduledPost, post_id)
+    template = get_record(PostTemplate, post.template_id) if post else None
+    if template:
+        invalidate_user_dashboard_cache(template.user_id)
 
 
 # ---------------------------------------------------------------------------
@@ -231,6 +242,7 @@ def claim_post_for_publish(post_id: int) -> bool:
             .values(status="posting")
         )
         db.commit()
+        _invalidate_post_dashboard_cache(db, post_id)
         return result.rowcount == 1
 
 
@@ -245,6 +257,7 @@ def fail_post_if_posting(post_id: int) -> bool:
             .values(status="failed")
         )
         db.commit()
+        _invalidate_post_dashboard_cache(db, post_id)
         return result.rowcount == 1
 
 
@@ -258,6 +271,7 @@ def update_post_status(post_id: int, status: str):
 
         db.execute(stmt)
         db.commit()
+        _invalidate_post_dashboard_cache(db, post_id)
 
 
 # ---------------------------------------------------------------------------
@@ -461,6 +475,7 @@ def approve_post(post_id: int):
         post.token_used = True
 
         db.commit()
+        _invalidate_post_dashboard_cache(db, post_id)
         return True
 
 
@@ -476,6 +491,7 @@ def reject_post(post_id: int, reason: str | None = None):
         post.token_used = True
 
         db.commit()
+        _invalidate_post_dashboard_cache(db, post_id)
         return True
 
 

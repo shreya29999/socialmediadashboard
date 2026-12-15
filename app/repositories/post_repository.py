@@ -13,6 +13,7 @@ from app.db.models import (
     UserProfile,
 )
 from app.db.session import SessionLocal
+from app.infrastructure.response_cache import invalidate_user_dashboard_cache
 
 
 def create_post_template(
@@ -47,6 +48,7 @@ def create_post_template(
         db.add(template)
         db.commit()
         db.refresh(template)
+        invalidate_user_dashboard_cache(user_id)
         return {
             "id": template.id,
             "user_id": template.user_id,
@@ -180,6 +182,7 @@ def create_ai_generated_post(
         db.add(post)
         db.commit()
         db.refresh(post)
+        invalidate_user_dashboard_cache(user_id)
         return {"id": post.id, "template_id": template.id}
 
 
@@ -209,6 +212,8 @@ def approve_post(post_id: int):
         post.approved_at = datetime.now(timezone.utc)
         post.token_used = True
         db.commit()
+        if template := db.get(PostTemplate, post.template_id):
+            invalidate_user_dashboard_cache(template.user_id)
         return {"id": post.id, "status": post.status, "approved_at": post.approved_at}
 
 
@@ -228,6 +233,8 @@ def create_scheduled_post(
         db.add(post)
         db.commit()
         db.refresh(post)
+        if template := db.get(PostTemplate, template_id):
+            invalidate_user_dashboard_cache(template.user_id)
         return {
             "id": post.id,
             "template_id": post.template_id,
@@ -357,6 +364,7 @@ def update_post_template(template_id: int, **kwargs):
             template.timezone = kwargs["timezone"]
 
         db.commit()
+        invalidate_user_dashboard_cache(template.user_id)
         return {
             "id": template.id,
             "content_text": template.content_text,
@@ -397,6 +405,8 @@ def update_post(post_id: int, **kwargs):
                 template.platforms = list(kwargs["platforms"])
 
         db.commit()
+        if template:
+            invalidate_user_dashboard_cache(template.user_id)
         return {
             "id": post.id,
             "template_id": post.template_id,
@@ -412,8 +422,11 @@ def delete_post(post_id: int):
         post = db.get(ScheduledPost, post_id)
         if not post:
             return None
+        template = db.get(PostTemplate, post.template_id)
         db.delete(post)
         db.commit()
+        if template:
+            invalidate_user_dashboard_cache(template.user_id)
         return {"id": post_id, "deleted": True}
 
 
@@ -576,6 +589,8 @@ def update_post_status(post_id: int, status: str):
             return None
         post.status = status
         db.commit()
+        if template := db.get(PostTemplate, post.template_id):
+            invalidate_user_dashboard_cache(template.user_id)
         return {"id": post.id, "status": post.status}
 
 

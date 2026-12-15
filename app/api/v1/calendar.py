@@ -6,6 +6,12 @@ from app.core.utils import (
     schedule_datetime_from_utc,
     utc_datetime_to_isoformat,
 )
+from app.infrastructure.response_cache import (
+    CALENDAR_TTL_SECONDS,
+    get_cached_response,
+    make_cache_key,
+    set_cached_response,
+)
 from app.repositories.analytics_repository import get_posts_for_calendar
 
 router = APIRouter(
@@ -21,6 +27,14 @@ def get_calendar(
     current_user: dict = Depends(get_current_user),
 ):
     user_id = current_user["user_id"]
+    cache_key = make_cache_key(
+        "calendar",
+        user_id,
+        {"month": month, "role": current_user.get("role")},
+    )
+    cached = get_cached_response(cache_key)
+    if cached is not None:
+        return cached
 
     try:
         year, month_number = map(
@@ -112,8 +126,10 @@ def get_calendar(
             }
         )
 
-    return {
+    response = {
         "month": month,
         "calendar": calendar_data,
         "total": len(month_posts),
     }
+    set_cached_response(cache_key, response, CALENDAR_TTL_SECONDS)
+    return response

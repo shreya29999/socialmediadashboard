@@ -2,6 +2,7 @@ from sqlalchemy import select
 
 from app.db.models import Brand, UserBrand
 from app.db.session import SessionLocal
+from app.infrastructure.response_cache import invalidate_response_cache
 
 
 def create_brand(
@@ -45,6 +46,7 @@ def create_brand(
 
         db.commit()
         db.refresh(brand)
+        invalidate_response_cache("brands", user_id)
 
         return {
             "id": brand.id,
@@ -222,6 +224,7 @@ def set_default_brand(
 
             # ─── Step 5: Final commit ───
             db.commit()
+            invalidate_response_cache("brands", user_id)
 
         except Exception:
             db.rollback()
@@ -289,6 +292,11 @@ def update_brand(
 
         db.commit()
         db.refresh(brand)
+        member_ids = db.execute(
+            select(UserBrand.user_id).where(UserBrand.brand_id == brand_id)
+        ).scalars().all()
+        for member_id in member_ids:
+            invalidate_response_cache("brands", member_id)
 
         membership = db.execute(
             select(UserBrand).where(
@@ -335,6 +343,9 @@ def delete_brand(
             return None
 
         was_default = membership.is_default
+        member_ids = db.execute(
+            select(UserBrand.user_id).where(UserBrand.brand_id == brand_id)
+        ).scalars().all()
 
         db.delete(brand)
         db.flush()
@@ -356,6 +367,8 @@ def delete_brand(
                 remaining_membership.is_default = True
 
         db.commit()
+        for member_id in member_ids:
+            invalidate_response_cache("brands", member_id)
 
         return {
             "id": brand_id,

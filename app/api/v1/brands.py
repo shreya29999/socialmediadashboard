@@ -7,6 +7,12 @@ from app.repositories.brand_repository import (
     delete_brand,
 )
 from app.api.dependencies import get_current_user
+from app.infrastructure.response_cache import (
+    BRANDS_TTL_SECONDS,
+    get_cached_response,
+    make_cache_key,
+    set_cached_response,
+)
 from app.schemas.brands import BrandCreate, BrandResponse
 
 
@@ -55,8 +61,15 @@ def get_user_brands(
     current_user: dict = Depends(get_current_user),
 ):
     user_id = current_user["user_id"]
-
-    return get_brands(user_id)    
+    cache_key = make_cache_key(
+        "brands", user_id, {"view": "list", "role": current_user.get("role")}
+    )
+    cached = get_cached_response(cache_key)
+    if cached is not None:
+        return cached
+    response = get_brands(user_id)
+    set_cached_response(cache_key, response, BRANDS_TTL_SECONDS)
+    return response
 
 
 @router.get("/{brand_id}")

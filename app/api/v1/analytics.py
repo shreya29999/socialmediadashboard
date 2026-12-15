@@ -5,6 +5,12 @@ from app.api.dependencies import (
     get_actor_user,
 )
 from app.core.config import STATUS_LIST
+from app.infrastructure.response_cache import (
+    ANALYTICS_TTL_SECONDS,
+    get_cached_response,
+    make_cache_key,
+    set_cached_response,
+)
 from app.repositories.post_repository import (
     get_posts_by_status,
     get_posts_by_status_for_admin,
@@ -63,6 +69,19 @@ def get_analytics(
             status_code=403,
             detail="User information not found",
         )
+
+    # Team analytics aggregate changing data across several accounts. Keep
+    # those requests live; cache only the authenticated user's own dashboard.
+    cache_key = None
+    if actor.get("role") not in {"admin", "superadmin"}:
+        cache_key = make_cache_key(
+            "analytics",
+            current_user["user_id"],
+            {"role": actor.get("role")},
+        )
+        cached = get_cached_response(cache_key)
+        if cached is not None:
+            return cached
 
     counts = {}
     all_posts = []
@@ -179,7 +198,7 @@ def get_analytics(
     # RESPONSE
     # ============================================================
 
-    return {
+    response = {
         "summary": {
             "total": total,
 
@@ -208,3 +227,6 @@ def get_analytics(
 
         "success_rate": success_rate,
     }
+    if cache_key:
+        set_cached_response(cache_key, response, ANALYTICS_TTL_SECONDS)
+    return response

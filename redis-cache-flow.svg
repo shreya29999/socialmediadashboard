@@ -1,0 +1,87 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900" role="img" aria-labelledby="title desc">
+  <title id="title">Redis caching flow in Social Media Dashboard</title>
+  <desc id="desc">Authenticated frontend requests are authorized before a Redis cache lookup. Cache hits return immediately. Misses query the database, populate Redis with a TTL, and return. Writes invalidate per-user cache versions after commit. Redis failures fall back to the database.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 Z" fill="#52627a"/></marker>
+    <marker id="greenArrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 Z" fill="#16865b"/></marker>
+    <style>
+      text{font-family:Segoe UI,Arial,sans-serif;fill:#172033}.title{font-size:30px;font-weight:700}.subtitle{font-size:15px;fill:#58677d}.head{font-size:18px;font-weight:700}.body{font-size:14px}.small{font-size:12px;fill:#52627a}.box{rx:16;stroke-width:2}.line{fill:none;stroke:#52627a;stroke-width:2.5;marker-end:url(#arrow)}.green{fill:none;stroke:#16865b;stroke-width:2.5;marker-end:url(#greenArrow)}
+    </style>
+  </defs>
+  <rect width="1200" height="900" fill="#f5f7fb"/>
+  <text x="600" y="52" text-anchor="middle" class="title">Redis Caching Flow</text>
+  <text x="600" y="80" text-anchor="middle" class="subtitle">Social Media Dashboard · Redis is an optimization; the database remains the source of truth</text>
+
+  <!-- Main read path -->
+  <rect x="60" y="135" width="220" height="100" class="box" fill="#eef2ff" stroke="#7182ef"/>
+  <text x="170" y="170" text-anchor="middle" class="head">Frontend</text>
+  <text x="170" y="197" text-anchor="middle" class="body">Normal API request</text>
+  <text x="170" y="217" text-anchor="middle" class="small">GET posts, calendar, etc.</text>
+
+  <rect x="365" y="135" width="230" height="100" class="box" fill="#e8f5ff" stroke="#4d9bd5"/>
+  <text x="480" y="170" text-anchor="middle" class="head">FastAPI endpoint</text>
+  <text x="480" y="197" text-anchor="middle" class="body">Authenticate user</text>
+  <text x="480" y="217" text-anchor="middle" class="small">Run existing access checks</text>
+
+  <rect x="680" y="135" width="225" height="100" class="box" fill="#fff4df" stroke="#e3a33b"/>
+  <text x="792" y="170" text-anchor="middle" class="head">Build cache key</text>
+  <text x="792" y="197" text-anchor="middle" class="body">User + scope + parameters</text>
+  <text x="792" y="217" text-anchor="middle" class="small">Safe unique hashed key</text>
+
+  <rect x="990" y="135" width="160" height="100" class="box" fill="#ffebef" stroke="#d76b83"/>
+  <text x="1070" y="170" text-anchor="middle" class="head">Redis GET</text>
+  <text x="1070" y="198" text-anchor="middle" class="body">Look up response</text>
+  <path d="M280 185 H365" class="line"/><path d="M595 185 H680" class="line"/><path d="M905 185 H990" class="line"/>
+
+  <polygon points="1070,290 1160,350 1070,410 980,350" fill="#fff" stroke="#74839a" stroke-width="2"/>
+  <text x="1070" y="347" text-anchor="middle" class="head">Found?</text>
+  <text x="1070" y="370" text-anchor="middle" class="small">Cache HIT / MISS</text>
+  <path d="M1070 235 V290" class="line"/>
+
+  <rect x="790" y="465" width="220" height="100" class="box" fill="#e7f7ef" stroke="#45a878"/>
+  <text x="900" y="500" text-anchor="middle" class="head">Cache HIT</text>
+  <text x="900" y="528" text-anchor="middle" class="body">Return cached response</text>
+  <text x="900" y="548" text-anchor="middle" class="small">Same API response shape</text>
+  <path d="M1005 390 C970 425 930 430 900 465" class="green"/>
+  <text x="956" y="427" class="small" fill="#16865b">YES</text>
+
+  <rect x="400" y="465" width="240" height="100" class="box" fill="#f1edff" stroke="#8d72ce"/>
+  <text x="520" y="500" text-anchor="middle" class="head">Cache MISS</text>
+  <text x="520" y="528" text-anchor="middle" class="body">Run existing repository query</text>
+  <text x="520" y="548" text-anchor="middle" class="small">Database remains authoritative</text>
+  <path d="M1010 380 C900 450 760 490 640 510" class="line"/>
+  <text x="820" y="449" class="small">NO</text>
+
+  <rect x="400" y="650" width="240" height="95" class="box" fill="#eaf4ff" stroke="#4d9bd5"/>
+  <text x="520" y="687" text-anchor="middle" class="head">PostgreSQL</text>
+  <text x="520" y="716" text-anchor="middle" class="body">Fetch current data</text>
+  <path d="M520 565 V650" class="line"/>
+
+  <rect x="790" y="650" width="220" height="95" class="box" fill="#ffebef" stroke="#d76b83"/>
+  <text x="900" y="687" text-anchor="middle" class="head">Redis SETEX</text>
+  <text x="900" y="716" text-anchor="middle" class="body">Store response + TTL</text>
+  <path d="M640 697 H790" class="line"/>
+  <path d="M900 650 V565" class="line"/>
+  <path d="M790 515 C650 420 430 360 280 235" class="green"/>
+  <text x="560" y="399" class="small" fill="#16865b">Return normal response</text>
+
+  <!-- Failure handling -->
+  <rect x="60" y="315" width="275" height="120" class="box" fill="#fff7e8" stroke="#e3a33b"/>
+  <text x="197" y="350" text-anchor="middle" class="head">Redis unavailable?</text>
+  <text x="197" y="378" text-anchor="middle" class="body">Log error; keep serving API</text>
+  <text x="197" y="400" text-anchor="middle" class="small">Read/write/invalidation are best effort</text>
+  <path d="M990 190 C820 105 500 105 335 315" fill="none" stroke="#d79a2b" stroke-width="2" stroke-dasharray="7 6" marker-end="url(#arrow)"/>
+  <path d="M335 375 C385 410 420 430 460 465" fill="none" stroke="#d79a2b" stroke-width="2" stroke-dasharray="7 6" marker-end="url(#arrow)"/>
+
+  <!-- Invalidation path -->
+  <rect x="60" y="590" width="275" height="155" class="box" fill="#fff0f0" stroke="#d76b6b"/>
+  <text x="197" y="625" text-anchor="middle" class="head">Write / mutation</text>
+  <text x="197" y="653" text-anchor="middle" class="body">Create, update, delete, status change</text>
+  <text x="197" y="679" text-anchor="middle" class="small">Commit database transaction first</text>
+  <text x="197" y="704" text-anchor="middle" class="small">Then increment user cache version</text>
+  <path d="M335 670 H400" class="line"/>
+  <path d="M197 590 C210 510 260 475 365 218" fill="none" stroke="#c45858" stroke-width="2" stroke-dasharray="7 6" marker-end="url(#arrow)"/>
+  <text x="70" y="785" class="small">Versioned keys make previous variants unreachable; no wildcard deletion is needed.</text>
+  <text x="70" y="820" class="small">Current TTLs: posts 10s · analytics 15s · calendar 15s · brand lists 60s</text>
+  <text x="70" y="855" class="small">Authorization always runs before cache lookup. Team-wide admin post lists and analytics remain uncached.</text>
+</svg>

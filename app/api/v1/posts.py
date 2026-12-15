@@ -14,6 +14,12 @@ from app.api.dependencies import (
 )
 from app.core.config import BASE_URL, FRONTEND_URL
 from app.core.logging import logger
+from app.infrastructure.response_cache import (
+    POSTS_TTL_SECONDS,
+    get_cached_response,
+    make_cache_key,
+    set_cached_response,
+)
 from app.core.utils import (
     calculate_next_dates as calc_dates,
     build_schedule_label,
@@ -323,25 +329,42 @@ def list_posts(
     actor = get_actor_user(current_user)
     status_filter = "posted" if status == "published" else status
 
+    cache_key = None
+    if actor and actor.get("role") not in {"admin", "superadmin"}:
+        cache_key = make_cache_key(
+            "posts",
+            current_user["user_id"],
+            {"status": status_filter, "role": actor.get("role")},
+        )
+        cached = get_cached_response(cache_key)
+        if cached is not None:
+            return cached
+
     if actor and actor.get("role") == "admin":
         posts = _serialize_post_timestamps(
             get_posts_by_status_for_admin(actor["id"], status_filter)
         )
 
-        return {
+        response = {
             "posts": posts,
             "total": len(posts),
         }
+        if cache_key:
+            set_cached_response(cache_key, response, POSTS_TTL_SECONDS)
+        return response
 
     user_id = current_user["user_id"]
     posts = _serialize_post_timestamps(
         get_posts_by_status(user_id, status_filter)
     )
 
-    return {
+    response = {
         "posts": posts,
         "total": len(posts),
     }
+    if cache_key:
+        set_cached_response(cache_key, response, POSTS_TTL_SECONDS)
+    return response
 
 
 @router.get("/posts/upcoming")
@@ -349,6 +372,17 @@ def get_upcoming_posts(
     current_user: dict = Depends(get_current_user),
 ):
     actor = get_actor_user(current_user)
+
+    cache_key = None
+    if actor and actor.get("role") not in {"admin", "superadmin"}:
+        cache_key = make_cache_key(
+            "posts",
+            current_user["user_id"],
+            {"view": "upcoming", "role": actor.get("role")},
+        )
+        cached = get_cached_response(cache_key)
+        if cached is not None:
+            return cached
 
     if actor and actor.get("role") == "admin":
         posts = get_posts_by_status_for_admin(
@@ -382,10 +416,13 @@ def get_upcoming_posts(
             }
         )
 
-    return {
+    response = {
         "upcoming": upcoming,
         "total": len(posts) if posts else 0,
     }
+    if cache_key:
+        set_cached_response(cache_key, response, POSTS_TTL_SECONDS)
+    return response
 
 
 @router.post("/posts/generate", status_code=202)
