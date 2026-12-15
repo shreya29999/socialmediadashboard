@@ -142,6 +142,7 @@ def register(req: RegisterRequest):
         email,
         hashed,
         admin_id=admin_id,
+        org_name=resolved_admin.get("org_name") if resolved_admin else None,
         role=req.role,
         timezone=req.timezone or "UTC",
     )

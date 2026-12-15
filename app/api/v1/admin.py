@@ -305,6 +305,7 @@ def admin_create_user(
         hashed,
         role="user",
         admin_id=actor["id"],
+        org_name=actor.get("org_name"),
     )
 
     return {

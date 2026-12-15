@@ -6,13 +6,45 @@ from sqlalchemy.orm import Session
 
 from app.db.models import (
     AccountManagementAuditLog,
+    Brand,
     PostTemplate,
     ScheduledPost,
     SocialAccount,
     User,
+    UserBrand,
     UserProfile,
 )
 from app.db.session import SessionLocal
+
+
+def _managed_account_relationships(db: Session, users: list[User]):
+    """Load admin identities and all brand memberships for a group of accounts."""
+    admin_ids = {user.admin_id for user in users if user.admin_id is not None}
+    admin_by_id = {}
+    if admin_ids:
+        admins = db.execute(
+            select(User.id, User.org_name, User.email).where(
+                User.id.in_(admin_ids), User.role == "admin"
+            )
+        ).all()
+        admin_by_id = {
+            row.id: {"id": row.id, "name": row.org_name, "email": row.email}
+            for row in admins
+        }
+
+    user_ids = [user.id for user in users]
+    brands_by_user = {user_id: [] for user_id in user_ids}
+    if user_ids:
+        memberships = db.execute(
+            select(UserBrand.user_id, Brand.id, Brand.name)
+            .join(Brand, Brand.id == UserBrand.brand_id)
+            .where(UserBrand.user_id.in_(user_ids))
+            .order_by(UserBrand.user_id, Brand.id)
+        ).all()
+        for row in memberships:
+            brands_by_user[row.user_id].append({"id": row.id, "name": row.name})
+
+    return admin_by_id, brands_by_user
 
 
 def create_user(
@@ -120,6 +152,7 @@ def get_user_by_id(user_id: int):
             "is_active": user.is_active,
             "auth_version": user.auth_version,
             "deleted_at": user.deleted_at,
+            "org_name": user.org_name,
         }
 
 
@@ -250,6 +283,9 @@ def list_managed_accounts(page: int = 1, limit: int = 10, role: str | None = Non
             .limit(limit)
         ).all()
         result = []
+        admins_by_id, brands_by_user = _managed_account_relationships(
+            db, [row[0] for row in rows]
+        )
         for user, persona, industry, brand_name, template_count, post_count in rows:
             platforms = db.execute(
                 select(SocialAccount.platform).where(SocialAccount.user_id == user.id)
@@ -261,6 +297,8 @@ def list_managed_accounts(page: int = 1, limit: int = 10, role: str | None = Non
                 "name": user.org_name or brand_name, "last_login_at": user.last_login_at,
                 "created_at": user.created_at, "persona": persona,
                 "industry": industry, "brand_name": brand_name,
+                "admin": admins_by_id.get(user.admin_id),
+                "brands": brands_by_user.get(user.id, []),
                 "connected_platforms": platforms,
                 "total_templates": template_count or 0, "total_posts": post_count or 0,
             })
@@ -286,6 +324,7 @@ def get_managed_account(user_id: int):
             .join(PostTemplate, ScheduledPost.template_id == PostTemplate.id)
             .where(PostTemplate.user_id == user_id)
         ) or 0
+        admins_by_id, brands_by_user = _managed_account_relationships(db, [user])
         return {"id": user.id, "email": user.email, "role": user.role,
                 "is_active": user.is_active, "admin_id": user.admin_id,
                 "org_name": user.org_name, "address": user.address,
@@ -293,6 +332,8 @@ def get_managed_account(user_id: int):
                 "persona": profile.persona if profile else None,
                 "industry": profile.industry if profile else None,
                 "brand_name": profile.brand_name if profile else None,
+                "admin": admins_by_id.get(user.admin_id),
+                "brands": brands_by_user.get(user.id, []),
                 "connected_platforms": platforms, "total_templates": total_templates,
                 "total_posts": total_posts}
 

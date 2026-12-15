@@ -2,7 +2,16 @@ from datetime import datetime, timezone
 
 from sqlalchemy import Date, cast, delete, func, or_, select
 
-from app.db.models import PostApprovalStage, PostTarget, PostTemplate, ScheduledPost, User, UserProfile
+from app.db.models import (
+    Brand,
+    PostApprovalStage,
+    PostTarget,
+    PostTemplate,
+    ScheduledPost,
+    SocialAccount,
+    User,
+    UserProfile,
+)
 from app.db.session import SessionLocal
 
 
@@ -426,10 +435,62 @@ def get_all_posts_for_superadmin(status_filter: str | None = None):
         stmt = stmt.order_by(ScheduledPost.created_at.desc())
 
         rows = db.execute(stmt).scalars().all()
+        if not rows:
+            return []
+
+        post_ids = [post.id for post in rows]
+        templates_by_id = {
+            template.id: template
+            for template in db.execute(
+                select(PostTemplate).where(
+                    PostTemplate.id.in_({post.template_id for post in rows})
+                )
+            ).scalars().all()
+        }
+        users_by_id = {
+            user.id: user
+            for user in db.execute(
+                select(User).where(
+                    User.id.in_({template.user_id for template in templates_by_id.values()})
+                )
+            ).scalars().all()
+        }
+
+        brands_by_post = {post_id: [] for post_id in post_ids}
+        brand_rows = db.execute(
+            select(PostTarget.scheduled_post_id, Brand.id, Brand.name)
+            .join(SocialAccount, PostTarget.social_account_id == SocialAccount.id)
+            .join(Brand, SocialAccount.brand_id == Brand.id)
+            .where(PostTarget.scheduled_post_id.in_(post_ids))
+            .order_by(PostTarget.scheduled_post_id, Brand.id)
+        ).all()
+        for row in brand_rows:
+            brands = brands_by_post[row.scheduled_post_id]
+            if not any(brand["id"] == row.id for brand in brands):
+                brands.append({"id": row.id, "name": row.name})
+
+        admin_ids = {
+            user.admin_id
+            for user in users_by_id.values()
+            if user.admin_id is not None
+        }
+        admins_by_id = {}
+        if admin_ids:
+            admin_rows = db.execute(
+                select(User.id, User.org_name, User.email).where(
+                    User.id.in_(admin_ids), User.role == "admin"
+                )
+            ).all()
+            admins_by_id = {
+                row.id: {"id": row.id, "name": row.org_name, "email": row.email}
+                for row in admin_rows
+            }
+
         result = []
         for post in rows:
-            template = db.get(PostTemplate, post.template_id)
-            user = db.get(User, template.user_id)
+            template = templates_by_id[post.template_id]
+            user = users_by_id.get(template.user_id)
+            brands = brands_by_post.get(post.id, [])
             result.append({
                 "id": post.id,
                 "template_id": post.template_id,
@@ -443,7 +504,9 @@ def get_all_posts_for_superadmin(status_filter: str | None = None):
                 "media_url": template.media_url,
                 "platforms": template.platforms,
                 "user_email": user.email if user else None,
-                "brand_name": None,
+                "admin": admins_by_id.get(user.admin_id) if user else None,
+                "brands": brands,
+                "brand_name": brands[0]["name"] if brands else None,
                 "persona": None,
                 "ai_generated": post.ai_generated,
                 "trigger_type": post.trigger_type,
