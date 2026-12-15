@@ -1,4 +1,6 @@
 import logging
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from app.api.dependencies import get_current_user
 from app.repositories.user_repository import (
@@ -6,13 +8,24 @@ from app.repositories.user_repository import (
     save_user_profile as save_user_profile_repo,
     update_user_logo,
     update_user_footer,
+    get_user_by_id,
 )
+from app.repositories.category_repository import (
+    create_category_request,
+    get_user_categories,
+    get_user_category_requests,
+)
+from app.schemas.categories import ProfileCategoryRequestCreate
+from app.services.email import send_profile_category_request_email
+from app.core.config import BASE_URL
+from app.core.utils import generate_confirmation_token, hash_token
 import cloudinary
 import cloudinary.uploader
 from app.core.config import configure_cloudinary
 from app.schemas.users import UserProfileRequest
 
 logger = logging.getLogger(__name__)
+CATEGORY_REQUEST_REVIEW_EXPIRES_HOURS = 168
 
 configure_cloudinary()
 router = APIRouter(prefix="/user", tags=["Users"])
@@ -248,3 +261,126 @@ def get_user_profile(current_user: dict = Depends(get_current_user)):
         )
 
     return profile
+
+
+@router.post("/category-requests", status_code=201)
+def request_profile_category(
+    req: ProfileCategoryRequestCreate,
+    current_user: dict = Depends(get_current_user),
+):
+    user_id = current_user["user_id"]
+    user = get_user_by_id(user_id)
+    if not user or user.get("role") != "user":
+        raise HTTPException(
+            status_code=403,
+            detail="Only regular users can request profile categories.",
+        )
+
+    admin = get_user_by_id(user.get("admin_id")) if user.get("admin_id") else None
+    if (
+        not admin
+        or admin.get("role") != "admin"
+        or not admin.get("is_active", True)
+        or admin.get("deleted_at") is not None
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Your account needs an active assigned admin to review category requests.",
+        )
+
+    name = " ".join(req.name.split())
+    if not name:
+        raise HTTPException(status_code=422, detail="Category name cannot be empty.")
+    parent_category_name = (
+        " ".join(req.parent_category_name.split())
+        if req.parent_category_name
+        else None
+    )
+    if (
+        req.request_type == "subcategory"
+        and req.parent_category_id is None
+        and not parent_category_name
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Choose a parent category for a subcategory request.",
+        )
+    if req.request_type == "category" and (
+        req.parent_category_id is not None or parent_category_name is not None
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="A top-level category cannot have a parent.",
+        )
+
+    try:
+        review_token = generate_confirmation_token()
+        category_request = create_category_request(
+            user_id=user_id,
+            admin_id=admin["id"],
+            category_type=req.category_type,
+            request_type=req.request_type,
+            name=name,
+            parent_category_id=req.parent_category_id,
+            parent_category_name=parent_category_name,
+            review_token_hash=hash_token(review_token),
+            review_token_expires_at=datetime.now(timezone.utc)
+            + timedelta(hours=CATEGORY_REQUEST_REVIEW_EXPIRES_HOURS),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if BASE_URL:
+        review_url = (
+            f"{BASE_URL.rstrip('/')}/admin/category-requests/review"
+            f"?token={quote(review_token)}"
+        )
+        if not send_profile_category_request_email(
+            admin["email"],
+            user["email"],
+            req.category_type,
+            req.request_type,
+            category_request["name"],
+            category_request.get("parent_category_name"),
+            review_url,
+        ):
+            logger.warning(
+                "Category request email delivery failed | request_id=%s",
+                category_request["id"],
+            )
+    else:
+        logger.warning(
+            "Category request review URL is not configured | request_id=%s",
+            category_request["id"],
+        )
+
+    return {
+        "message": "Category request submitted for admin review.",
+        "request": category_request,
+    }
+
+
+@router.get("/category-requests")
+def list_my_profile_category_requests(
+    current_user: dict = Depends(get_current_user),
+):
+    return {
+        "requests": get_user_category_requests(current_user["user_id"]),
+    }
+
+
+@router.get("/categories")
+def list_my_profile_categories(
+    category_type: str | None = None,
+    current_user: dict = Depends(get_current_user),
+):
+    if category_type is not None and category_type not in {"persona", "industry"}:
+        raise HTTPException(
+            status_code=422,
+            detail="category_type must be 'persona' or 'industry'.",
+        )
+    return {
+        "categories": get_user_categories(
+            current_user["user_id"], category_type=category_type
+        ),
+    }

@@ -418,6 +418,67 @@ class UserProfile(Base):
     )
 
 
+class ProfileCategory(Base):
+    __tablename__ = "profile_categories"
+    __table_args__ = (
+        Index(
+            "uq_profile_categories_owner_type_name",
+            "owner_user_id",
+            "category_type",
+            "normalized_name",
+            unique=True,
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    owner_user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    category_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    normalized_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    parent_category_id: Mapped[int | None] = mapped_column(
+        ForeignKey("profile_categories.id", ondelete="CASCADE"), nullable=True
+    )
+    parent_category_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
+class ProfileCategoryRequest(Base):
+    __tablename__ = "profile_category_requests"
+    __table_args__ = (
+        Index("ix_profile_category_requests_admin_status", "admin_id", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    admin_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    category_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    request_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    normalized_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    parent_category_id: Mapped[int | None] = mapped_column(
+        ForeignKey("profile_categories.id", ondelete="SET NULL"), nullable=True
+    )
+    parent_category_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    review_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    review_token_expires_at: Mapped[datetime | None] = mapped_column(
+        UTCDateTime(), nullable=True
+    )
+    reviewed_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+
+
 class EventsCache(Base):
     __tablename__ = "events_cache"
 

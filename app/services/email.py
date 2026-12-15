@@ -102,6 +102,84 @@ def send_password_reset_approval_email(
     )
 
 
+def send_profile_category_request_email(
+    admin_email: str,
+    user_email: str,
+    category_type: str,
+    request_type: str,
+    name: str,
+    parent_name: str | None = None,
+    review_url: str | None = None,
+) -> bool:
+    parent_description = (
+        f" under <strong>{escape_html(parent_name)}</strong>" if parent_name else ""
+    )
+    item_description = (
+        "subcategory" if request_type == "subcategory" else "category"
+    )
+    review_link = (
+        f'<p><a href="{escape_html(review_url, quote=True)}" '
+        'style="display:inline-block;background:#2563eb;color:white;padding:11px 18px;'
+        'border-radius:8px;text-decoration:none;font-weight:bold;">Review and decide</a></p>'
+        if review_url
+        else ""
+    )
+    html_body = f"""
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
+        <h2 style="color: #2c3e50;">Category request needs review</h2>
+        <p><strong>{escape_html(user_email)}</strong> requested a new
+           {escape_html(category_type)} {item_description}:
+           <strong>{escape_html(name)}</strong>{parent_description}.</p>
+        {review_link}
+        <p>This review link expires in 7 days. You can approve or reject this request
+           from the review page without opening the dashboard.</p>
+    </div>
+    """
+    return send_email(
+        to_email=admin_email,
+        subject="A user requested a profile category",
+        html_body=html_body,
+    )
+
+
+def send_profile_category_decision_email(
+    user_email: str,
+    category_type: str,
+    request_type: str,
+    name: str,
+    approved: bool,
+    rejection_reason: str | None = None,
+) -> bool:
+    status = "approved" if approved else "rejected"
+    item_description = "subcategory" if request_type == "subcategory" else "category"
+    reason_html = (
+        f"<p>Admin note: {escape_html(rejection_reason)}</p>"
+        if rejection_reason
+        else ""
+    )
+    availability_html = (
+        "It is now available in your profile category picker."
+        if approved
+        else "It will not be added to your profile category picker."
+    )
+    html_body = f"""
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
+        <h2 style="color: {'#16a34a' if approved else '#b91c1c'};">
+            Your category request was {status}
+        </h2>
+        <p>Your {escape_html(category_type)} {item_description}
+           <strong>{escape_html(name)}</strong> was {status}.</p>
+        <p>{availability_html}</p>
+        {reason_html}
+    </div>
+    """
+    return send_email(
+        to_email=user_email,
+        subject=f"Your profile category request was {status}",
+        html_body=html_body,
+    )
+
+
 def send_confirmation_email(
     to_email: str,
     post_content: str,
