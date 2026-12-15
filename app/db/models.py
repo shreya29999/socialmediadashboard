@@ -62,6 +62,7 @@ class User(Base):
     invite_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now)
+    personal_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     org_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     address: Mapped[str | None] = mapped_column(String(255), nullable=True)
     password_reset_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -262,6 +263,7 @@ class PostTemplate(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    brand_id: Mapped[int | None] = mapped_column(ForeignKey("brands.id", ondelete="SET NULL"), nullable=True)
     content_text: Mapped[str] = mapped_column(Text, nullable=False)
     generation_title: Mapped[str | None] = mapped_column(String(500), nullable=True)
     media_url: Mapped[str | None] = mapped_column(Text, nullable=True)

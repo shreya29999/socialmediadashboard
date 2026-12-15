@@ -27,10 +27,12 @@ def create_post_template(
     max_occurrences: int | None = None,
     timezone: str = "UTC",
     generation_title: str | None = None,
+    brand_id: int | None = None,
 ):
     with SessionLocal() as db:
         template = PostTemplate(
             user_id=user_id,
+            brand_id=brand_id,
             content_text=content_text,
             generation_title=generation_title,
             media_url=media_url,
@@ -48,6 +50,7 @@ def create_post_template(
         return {
             "id": template.id,
             "user_id": template.user_id,
+            "brand_id": template.brand_id,
             "content_text": template.content_text,
             "generation_title": template.generation_title,
             "media_url": template.media_url,
@@ -70,6 +73,7 @@ def get_template_by_id(template_id: int):
         return {
             "id": template.id,
             "user_id": template.user_id,
+            "brand_id": template.brand_id,
             "content_text": template.content_text,
             "generation_title": template.generation_title,
             "media_url": template.media_url,
@@ -249,6 +253,7 @@ def get_post_by_id(post_id: int):
             "id": post.id,
             "template_id": post.template_id,
             "user_id": template.user_id,
+            "brand_id": template.brand_id,
             "status": post.status,
             "regeneration_count": getattr(post, "regeneration_count", 0),
             "scheduled_at": post.scheduled_at,
@@ -273,6 +278,67 @@ def get_post_by_id(post_id: int):
             "platforms": template.platforms,
             "timezone": template.timezone,
         }
+
+
+def _post_list_attribution(db, posts: list[ScheduledPost]):
+    """Resolve the post owner and brands linked directly or through targets."""
+    if not posts:
+        return {}, {}, {}
+
+    templates_by_id = {
+        template.id: template
+        for template in db.execute(
+            select(PostTemplate).where(
+                PostTemplate.id.in_({post.template_id for post in posts})
+            )
+        ).scalars().all()
+    }
+    owner_ids = {template.user_id for template in templates_by_id.values()}
+    users_by_id = {
+        user.id: user
+        for user in db.execute(select(User).where(User.id.in_(owner_ids))).scalars().all()
+    } if owner_ids else {}
+
+    brands_by_post = {post.id: [] for post in posts}
+    brand_rows = db.execute(
+        select(PostTarget.scheduled_post_id, Brand.id, Brand.name)
+        .join(SocialAccount, PostTarget.social_account_id == SocialAccount.id)
+        .join(Brand, SocialAccount.brand_id == Brand.id)
+        .where(PostTarget.scheduled_post_id.in_({post.id for post in posts}))
+        .order_by(PostTarget.scheduled_post_id, Brand.id)
+    ).all()
+    target_brands = {}
+    for row in brand_rows:
+        target_brands[row.id] = {"id": row.id, "name": row.name}
+        brand_list = brands_by_post[row.scheduled_post_id]
+        if not any(brand["id"] == row.id for brand in brand_list):
+            brand_list.append(target_brands[row.id])
+
+    template_brand_ids = {
+        template.brand_id
+        for template in templates_by_id.values()
+        if template.brand_id is not None
+    }
+    missing_brand_ids = template_brand_ids - set(target_brands)
+    direct_brands = {}
+    if missing_brand_ids:
+        direct_brands = {
+            brand.id: {"id": brand.id, "name": brand.name}
+            for brand in db.execute(
+                select(Brand).where(Brand.id.in_(missing_brand_ids))
+            ).scalars().all()
+        }
+
+    for post in posts:
+        template = templates_by_id.get(post.template_id)
+        if template and template.brand_id is not None:
+            brand = target_brands.get(template.brand_id) or direct_brands.get(template.brand_id)
+            if brand:
+                brand_list = brands_by_post[post.id]
+                if not any(item["id"] == brand["id"] for item in brand_list):
+                    brand_list.insert(0, brand)
+
+    return templates_by_id, users_by_id, brands_by_post
 
 
 def update_post_template(template_id: int, **kwargs):
@@ -361,14 +427,21 @@ def get_posts_by_status(user_id: int, status: str | None = None):
         if status is not None:
             stmt = stmt.where(ScheduledPost.status == status)
         rows = db.execute(stmt.order_by(ScheduledPost.scheduled_at.asc())).scalars().all()
+        templates_by_id, users_by_id, brands_by_post = _post_list_attribution(db, rows)
 
         result = []
         for post in rows:
-            template = db.get(PostTemplate, post.template_id)
+            template = templates_by_id[post.template_id]
+            user = users_by_id.get(template.user_id)
+            brands = brands_by_post.get(post.id, [])
             result.append({
                 "id": post.id,
                 "template_id": post.template_id,
                 "user_id": template.user_id,
+                "brand_id": template.brand_id or (brands[0]["id"] if brands else None),
+                "creator": {"id": user.id, "role": user.role, "email": user.email} if user else None,
+                "brands": brands,
+                "brand_name": brands[0]["name"] if brands else None,
                 "status": post.status,
                 "scheduled_at": post.scheduled_at,
                 "created_at": post.created_at,
@@ -396,14 +469,21 @@ def get_posts_by_status_for_admin(admin_id: int, status: str | None = None):
         if status is not None:
             stmt = stmt.where(ScheduledPost.status == status)
         rows = db.execute(stmt.order_by(ScheduledPost.scheduled_at.asc())).scalars().all()
+        templates_by_id, users_by_id, brands_by_post = _post_list_attribution(db, rows)
 
         result = []
         for post in rows:
-            template = db.get(PostTemplate, post.template_id)
+            template = templates_by_id[post.template_id]
+            user = users_by_id.get(template.user_id)
+            brands = brands_by_post.get(post.id, [])
             result.append({
                 "id": post.id,
                 "template_id": post.template_id,
                 "user_id": template.user_id,
+                "brand_id": template.brand_id or (brands[0]["id"] if brands else None),
+                "creator": {"id": user.id, "role": user.role, "email": user.email} if user else None,
+                "brands": brands,
+                "brand_name": brands[0]["name"] if brands else None,
                 "status": post.status,
                 "scheduled_at": post.scheduled_at,
                 "created_at": post.created_at,
@@ -438,36 +518,7 @@ def get_all_posts_for_superadmin(status_filter: str | None = None):
         if not rows:
             return []
 
-        post_ids = [post.id for post in rows]
-        templates_by_id = {
-            template.id: template
-            for template in db.execute(
-                select(PostTemplate).where(
-                    PostTemplate.id.in_({post.template_id for post in rows})
-                )
-            ).scalars().all()
-        }
-        users_by_id = {
-            user.id: user
-            for user in db.execute(
-                select(User).where(
-                    User.id.in_({template.user_id for template in templates_by_id.values()})
-                )
-            ).scalars().all()
-        }
-
-        brands_by_post = {post_id: [] for post_id in post_ids}
-        brand_rows = db.execute(
-            select(PostTarget.scheduled_post_id, Brand.id, Brand.name)
-            .join(SocialAccount, PostTarget.social_account_id == SocialAccount.id)
-            .join(Brand, SocialAccount.brand_id == Brand.id)
-            .where(PostTarget.scheduled_post_id.in_(post_ids))
-            .order_by(PostTarget.scheduled_post_id, Brand.id)
-        ).all()
-        for row in brand_rows:
-            brands = brands_by_post[row.scheduled_post_id]
-            if not any(brand["id"] == row.id for brand in brands):
-                brands.append({"id": row.id, "name": row.name})
+        templates_by_id, users_by_id, brands_by_post = _post_list_attribution(db, rows)
 
         admin_ids = {
             user.admin_id
@@ -495,6 +546,7 @@ def get_all_posts_for_superadmin(status_filter: str | None = None):
                 "id": post.id,
                 "template_id": post.template_id,
                 "user_id": template.user_id,
+                "brand_id": template.brand_id or (brands[0]["id"] if brands else None),
                 "status": post.status,
                 "scheduled_at": post.scheduled_at,
                 "created_at": post.created_at,
@@ -504,6 +556,7 @@ def get_all_posts_for_superadmin(status_filter: str | None = None):
                 "media_url": template.media_url,
                 "platforms": template.platforms,
                 "user_email": user.email if user else None,
+                "creator": {"id": user.id, "role": user.role, "email": user.email} if user else None,
                 "admin": admins_by_id.get(user.admin_id) if user else None,
                 "brands": brands,
                 "brand_name": brands[0]["name"] if brands else None,

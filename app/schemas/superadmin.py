@@ -5,6 +5,7 @@ class CreateAdminRequest(BaseModel):
     email        : str
     password     : str
     invite_code  : Optional[str] = None
+    personal_name: str
     org_name     : str
     address      : Optional[str] = None
 

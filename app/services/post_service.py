@@ -23,6 +23,7 @@ class PostService:
         existing_post_id: Optional[int] = None,
         creative_direction: Optional[str] = None,
         regeneration_feedback: Optional[str] = None,
+        brand_id: Optional[int] = None,
     ):
         logger.info(
             "Starting AI post generation | user_id=%s | title=%s | platform=%s",
@@ -132,6 +133,7 @@ class PostService:
             end_date=None,
             max_occurrences=1,
             timezone="UTC",
+            brand_id=brand_id,
         )
 
 

@@ -48,12 +48,16 @@ def create_admin_account(
         )
 
     org_name = req.org_name.strip()
+    personal_name = req.personal_name.strip()
 
     if not org_name:
         raise HTTPException(
             status_code=400,
             detail="Organization name is required",
         )
+
+    if not personal_name:
+        raise HTTPException(status_code=400, detail="Personal name is required")
 
     hashed = hash_password(req.password)
 
@@ -62,6 +66,7 @@ def create_admin_account(
         hashed,
         role="admin",
         invite_code=req.invite_code,
+        personal_name=personal_name,
         org_name=org_name,
         address=req.address,
     )
@@ -70,6 +75,7 @@ def create_admin_account(
         "message": "Admin created successfully ✅",
         "user_id": user["id"],
         "email": user["email"],
+        "personal_name": user["personal_name"],
         "invite_code": req.invite_code,
         "org_name": user["org_name"],
     }

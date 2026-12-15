@@ -79,6 +79,7 @@ class GeneratePostRequest(BaseModel):
     )
     scheduled_at: Optional[datetime] = None
     post_id: Optional[int] = None
+    brand_id: Optional[int] = None
 
 
 class SubmitPostRequest(BaseModel):

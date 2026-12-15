@@ -141,6 +141,7 @@ def get_admins_overview():
             select(
                 User.id,
                 User.email,
+                User.personal_name,
                 User.org_name,
                 User.address,
                 User.created_at,
@@ -173,9 +174,10 @@ def get_admins_overview():
             result.append({
                 "id": row[0],
                 "email": row[1],
-                "org_name": row[2] or row[1],
-                "address": row[3],
-                "created_at": row[4],
+                "personal_name": row[2],
+                "org_name": row[3] or row[1],
+                "address": row[4],
+                "created_at": row[5],
                 "user_count": user_count,
                 "total_posts": total_posts,
                 "social_accounts": social_accounts,
@@ -186,7 +188,7 @@ def get_admins_overview():
 def get_admin_overview_detail(admin_id: int):
     with SessionLocal() as db:
         admin = db.execute(
-            select(User.id, User.email, User.org_name, User.address, User.created_at)
+            select(User.id, User.email, User.personal_name, User.org_name, User.address, User.created_at)
             .where(User.id == admin_id, User.role == "admin")
         ).first()
         if not admin:
@@ -222,9 +224,10 @@ def get_admin_overview_detail(admin_id: int):
             "admin": {
                 "id": admin[0],
                 "email": admin[1],
-                "org_name": admin[2] or admin[1],
-                "address": admin[3],
-                "created_at": admin[4],
+                "personal_name": admin[2],
+                "org_name": admin[3] or admin[1],
+                "address": admin[4],
+                "created_at": admin[5],
             },
             "user_count": user_count,
             "total_posts": total_posts,

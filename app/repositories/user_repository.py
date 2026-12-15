@@ -23,12 +23,18 @@ def _managed_account_relationships(db: Session, users: list[User]):
     admin_by_id = {}
     if admin_ids:
         admins = db.execute(
-            select(User.id, User.org_name, User.email).where(
+            select(User.id, User.personal_name, User.org_name, User.email).where(
                 User.id.in_(admin_ids), User.role == "admin"
             )
         ).all()
         admin_by_id = {
-            row.id: {"id": row.id, "name": row.org_name, "email": row.email}
+            row.id: {
+                "id": row.id,
+                "name": row.personal_name or row.org_name,
+                "personal_name": row.personal_name,
+                "org_name": row.org_name,
+                "email": row.email,
+            }
             for row in admins
         }
 
@@ -53,6 +59,7 @@ def create_user(
     role: str = "user",
     admin_id: int | None = None,
     invite_code: str | None = None,
+    personal_name: str | None = None,
     org_name: str | None = None,
     address: str | None = None,
     timezone: str = "UTC",
@@ -72,6 +79,7 @@ def create_user(
             admin_id=admin_id,
             invite_code=invite_code,
             timezone=timezone,
+            personal_name=personal_name,
             org_name=org_name,
             address=address,
         )
@@ -102,6 +110,7 @@ def create_user(
             "admin_id": user.admin_id,
             "invite_code": user.invite_code,
             "timezone": user.timezone,
+            "personal_name": user.personal_name,
             "org_name": user.org_name,
             "address": user.address,
             "is_active": user.is_active,
@@ -127,6 +136,7 @@ def get_user_by_email(email: str):
             "invite_code": user.invite_code,
             "last_login_at": user.last_login_at,
             "created_at": user.created_at,
+            "personal_name": user.personal_name,
             "org_name": user.org_name,
             "address": user.address,
             "is_active": user.is_active,
@@ -153,6 +163,7 @@ def get_user_by_id(user_id: int):
             "auth_version": user.auth_version,
             "deleted_at": user.deleted_at,
             "org_name": user.org_name,
+            "personal_name": user.personal_name,
         }
 
 
@@ -294,6 +305,7 @@ def list_managed_accounts(page: int = 1, limit: int = 10, role: str | None = Non
                 "id": user.id, "email": user.email, "role": user.role,
                 "is_active": user.is_active, "admin_id": user.admin_id,
                 "org_name": user.org_name, "address": user.address,
+                "personal_name": user.personal_name,
                 "name": user.org_name or brand_name, "last_login_at": user.last_login_at,
                 "created_at": user.created_at, "persona": persona,
                 "industry": industry, "brand_name": brand_name,
@@ -328,6 +340,7 @@ def get_managed_account(user_id: int):
         return {"id": user.id, "email": user.email, "role": user.role,
                 "is_active": user.is_active, "admin_id": user.admin_id,
                 "org_name": user.org_name, "address": user.address,
+                "personal_name": user.personal_name,
                 "created_at": user.created_at, "last_login_at": user.last_login_at,
                 "persona": profile.persona if profile else None,
                 "industry": profile.industry if profile else None,
@@ -453,6 +466,7 @@ def get_admins():
                 "admin_id": admin.admin_id,
                 "invite_code": admin.invite_code,
                 "org_name": admin.org_name,
+                "personal_name": admin.personal_name,
                 "address": admin.address,
             }
             for admin in admins
@@ -696,6 +710,7 @@ def get_superadmin():
             "admin_id": user.admin_id,
             "invite_code": user.invite_code,
             "org_name": user.org_name,
+            "personal_name": user.personal_name,
             "address": user.address,
             "created_at": user.created_at,
         }

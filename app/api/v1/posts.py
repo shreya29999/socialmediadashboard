@@ -234,6 +234,7 @@ def create_post(
     # ---------------------------------------------------------
     template = create_post_template(
         user_id=user_id,
+        brand_id=req.brand_id,
         content_text=req.content_text,
         generation_title=req.title,
         media_url=req.media_url,
@@ -393,6 +394,12 @@ async def generate_ai_post(
     current_user: dict = Depends(get_current_user),
 ):
     user_id = current_user["user_id"]
+    brand_id = req.brand_id
+    if brand_id is not None and not get_brand_by_id(user_id=user_id, brand_id=brand_id):
+        raise HTTPException(
+            status_code=404,
+            detail="Brand not found or you do not have access to this brand",
+        )
     title = (req.title or "").strip()
     creative_direction = (req.creative_direction or "").strip() or None
     regeneration_feedback = (
@@ -410,6 +417,8 @@ async def generate_ai_post(
             raise HTTPException(status_code=403, detail="Not your post")
         if existing_post["status"] != "draft":
             raise HTTPException(status_code=400, detail="Only drafts can be regenerated")
+        if brand_id is None:
+            brand_id = existing_post.get("brand_id")
 
         regeneration_count = int(existing_post.get("regeneration_count") or 0)
         if regeneration_count >= 1 and not regeneration_feedback:
@@ -459,6 +468,7 @@ async def generate_ai_post(
             platforms=platforms,
             generate_image=req.generate_image,
             existing_post_id=req.post_id,
+            brand_id=brand_id,
             scheduled_at=(
                 req.scheduled_at.isoformat()
                 if req.scheduled_at
@@ -1041,6 +1051,7 @@ def repost(
 
     template = create_post_template(
         user_id=user_id,
+        brand_id=original.get("brand_id"),
         content_text=req.content_text,
         generation_title=post_title,
         media_url=req.media_url,

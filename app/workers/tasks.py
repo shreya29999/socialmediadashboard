@@ -164,6 +164,7 @@ def generate_post_task(
     existing_post_id: int | None = None,
     creative_direction: str | None = None,
     regeneration_feedback: str | None = None,
+    brand_id: int | None = None,
 ):
     logger.info(
         "Starting async post generation | user_id=%s | title=%s | "
@@ -192,6 +193,7 @@ def generate_post_task(
                 generate_image=generate_image,
                 scheduled_at=parsed_scheduled_at,
                 existing_post_id=existing_post_id,
+                brand_id=brand_id,
             )
         )
 

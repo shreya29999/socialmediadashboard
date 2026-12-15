@@ -54,5 +54,6 @@ def test_create_post_stores_and_returns_optional_title(monkeypatch):
     )
 
     assert template_data["generation_title"] == "December launch"
+    assert template_data["brand_id"] == 3
     assert response["title"] == "December launch"
     assert response["template_id"] == 25
