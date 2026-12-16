@@ -207,6 +207,147 @@ def test_superadmin_deletes_manageable_account(monkeypatch):
     assert result == {"message": "Account deleted", "user": {"id": 42, "role": "admin"}}
 
 
+def test_delete_endpoint_returns_not_found_for_missing_or_deleted_account(monkeypatch):
+    from app.api.v1 import superadmin
+
+    monkeypatch.setattr(superadmin, "delete_managed_account", lambda actor, target: None)
+    with pytest.raises(HTTPException) as exc:
+        superadmin.superadmin_delete_user("42", {"user_id": 1})
+    assert exc.value.status_code == 404
+
+
+def test_delete_repository_soft_deletes_and_commits_without_unlinking_users(monkeypatch):
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from app.repositories import user_repository
+
+    target = SimpleNamespace(
+        id=42, email="admin@example.com", role="admin", deleted_at=None,
+        is_active=True, auth_version=3, password_reset_token_hash="hash",
+        password_reset_expires_at=datetime(2030, 1, 1),
+    )
+    actor = SimpleNamespace(id=1, email="root@example.com", role="superadmin",
+                            deleted_at=None, is_active=True)
+    state = {"committed": False, "updated_relationships": False}
+
+    class Result:
+        def scalar_one_or_none(self):
+            return target
+
+    class FakeDB:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def get(self, model, user_id):
+            return actor if user_id == 1 else None
+
+        def execute(self, _statement):
+            return Result()
+
+        def add(self, _record):
+            pass
+
+        def commit(self):
+            state["committed"] = True
+
+    monkeypatch.setattr(user_repository, "SessionLocal", FakeDB)
+    deleted = user_repository.delete_managed_account(1, 42)
+
+    assert deleted == {"id": 42, "email": "admin@example.com", "role": "admin"}
+    assert target.deleted_at is not None
+    assert target.is_active is False
+    assert target.auth_version == 4
+    assert target.password_reset_token_hash is None
+    assert target.password_reset_expires_at is None
+    assert state["committed"] is True
+    assert state["updated_relationships"] is False
+
+
+def test_delete_repository_rejects_unauthorized_actor(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.repositories import user_repository
+
+    class FakeDB:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def get(self, _model, _user_id):
+            return SimpleNamespace(role="admin", deleted_at=None, is_active=True)
+
+    monkeypatch.setattr(user_repository, "SessionLocal", FakeDB)
+    assert user_repository.delete_managed_account(1, 42) is None
+
+
+def test_managed_account_list_queries_count_only_visible_accounts(monkeypatch):
+    from app.repositories import user_repository
+
+    statements = []
+
+    class Result:
+        def all(self):
+            return []
+
+    class FakeDB:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def scalar(self, statement):
+            statements.append(str(statement))
+            return 0
+
+        def execute(self, statement):
+            statements.append(str(statement))
+            return Result()
+
+    monkeypatch.setattr(user_repository, "SessionLocal", FakeDB)
+    users, total = user_repository.list_managed_accounts(
+        page=2, limit=1, role="admin", status="INACTIVE", search="deleted"
+    )
+    assert users == []
+    assert total == 0
+    assert len(statements) == 2
+    assert all("users.deleted_at IS NULL" in statement for statement in statements)
+
+
+def test_organization_overview_excludes_deleted_admins_and_related_rows(monkeypatch):
+    from app.repositories import admin_repository
+
+    statements = []
+
+    class Result:
+        def all(self):
+            return []
+
+    class FakeDB:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def execute(self, statement):
+            statements.append(str(statement))
+            return Result()
+
+    monkeypatch.setattr(admin_repository, "SessionLocal", FakeDB)
+    assert admin_repository.get_admins_overview() == []
+    # Organization selection includes only live admins. Aggregate counts,
+    # platform totals, and post totals also exclude deleted related accounts.
+    assert len(statements) == 1
+    assert "users.deleted_at IS NULL" in statements[0]
+
+
 def test_bad_account_id_is_a_bad_request():
     from app.api.v1.superadmin import superadmin_get_user_detail
 

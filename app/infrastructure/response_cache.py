@@ -1,5 +1,3 @@
-"""Best-effort Redis response caching for authenticated API reads."""
-
 import hashlib
 import json
 import logging

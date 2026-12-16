@@ -331,49 +331,71 @@ def send_admin_approval_email(
     title: str | None = None,
 ):
     platforms_text = _format_platforms(platforms)
-    safe_title = escape_html(title.strip()) if title and title.strip() else "Post awaiting review"
+    subject_title = " ".join((title or "").split()) or "Post awaiting review"
+    safe_title = escape_html(subject_title)
     safe_scheduled_at = escape_html(scheduled_at)
     safe_platforms = escape_html(platforms_text)
     safe_user_email = escape_html(user_email)
     safe_brand_name = escape_html(brand_name)
+
     if hr_status == "approved":
-        hr_decision_html = "<p><strong>User status:</strong> Approved.</p>"
-    elif hr_status == "rejected":
-        reason_html = f" — {escape_html(hr_reason)}" if hr_reason else ""
-        hr_decision_html = (
-            f"<p><strong>User status:</strong> Rejected{reason_html}. "
-            "You may still make the final decision.</p>"
+        email_heading = "Post Approved by User – Final Admin Approval Required"
+        status_html = (
+            "<p><strong>User Review Status:</strong> Approved.</p>"
+            "<p><strong>Admin Approval Status:</strong> Pending.</p>"
+            "<p>The user has reviewed and approved this post. "
+            "Please review it and make the final approval decision.</p>"
         )
+        email_subject = f"User Approved Post – Final Admin Approval Required: {subject_title}"
+    elif hr_status == "rejected":
+        reason_html = f" Reason: {escape_html(hr_reason)}." if hr_reason else ""
+        email_heading = "Post Rejected by User – Admin Review Required"
+        status_html = (
+            f"<p><strong>User Review Status:</strong> Rejected.{reason_html}</p>"
+            "<p>The post has been sent to you for the final decision.</p>"
+        )
+        email_subject = f"Post Rejected by User – Admin Review Required: {subject_title}"
     else:
-        hr_decision_html = "<p><strong>User status:</strong> Pending review.</p>"
+        email_heading = "New Post Created – Waiting for User Review"
+        status_html = (
+            "<p><strong>Post Status:</strong> Pending User Review.</p>"
+            "<p>The post has been created and is waiting for the user to review it. "
+            "<strong>No admin action is required at this stage.</strong> "
+            "You will receive another email when the user has reviewed the post "
+            "and it is ready for your final approval.</p>"
+        )
+        email_subject = f"New Post Created – Waiting for User Review: {subject_title}"
+
     decision_actions = (
-        f'''<p>
-          <a href="{escape_html(approve_url, quote=True)}" style="background:#27ae60;color:white;padding:10px 18px;text-decoration:none;border-radius:6px;margin-right:10px;">Approve</a>
-          <a href="{escape_html(reject_url, quote=True)}" style="background:#e74c3c;color:white;padding:10px 18px;text-decoration:none;border-radius:6px;">Reject</a>
-        </p>'''
-        if decision_ready else
-        "<p>Waiting for User review. Decision links will be sent when the post is ready for your approval.</p>"
+        f'<p style="margin: 20px 0;">'
+        f'<a href="{escape_html(approve_url, quote=True)}" '
+        f'style="background:#27ae60;color:white;padding:10px 18px;text-decoration:none;border-radius:6px;margin-right:10px;">Approve</a>'
+        f'<a href="{escape_html(reject_url, quote=True)}" '
+        f'style="background:#e74c3c;color:white;padding:10px 18px;text-decoration:none;border-radius:6px;">Reject</a>'
+        f'</p>'
+        if decision_ready and hr_status in ("approved", "rejected")
+        else ""
     )
+
     html_body = f"""
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
-        <h2 style="color: #2c3e50;">Admin review</h2>
+        <h2 style="color: #2c3e50;">{email_heading}</h2>
         <p><strong>{safe_title}</strong></p>
         <p>Submitted by <strong>{safe_user_email}</strong>{f' ({safe_brand_name})' if brand_name else ''}.</p>
         {f'<p><a href="{escape_html(post_url, quote=True)}">View post in dashboard</a></p>' if post_url else ''}
-        {hr_decision_html}
+        {status_html}
         <p><strong>Scheduled:</strong> {safe_scheduled_at}<br>
            <strong>Platforms:</strong> {safe_platforms}</p>
         {decision_actions}
     </div>
     """
+
     return send_email(
         to_email=to_email,
-        subject=_subject_for_post(
-            title,
-            f"🔍 Admin Review: Post for {scheduled_at}",
-        ),
+        subject=email_subject,
         html_body=html_body
     )
+
 
 
 def send_hr_decision_notify_email(

@@ -8,7 +8,7 @@ def get_admins():
     with SessionLocal() as db:
         rows = db.execute(
             select(User.id, User.email, User.role, User.admin_id, User.invite_code)
-            .where(User.role == "admin")
+            .where(User.role == "admin", User.deleted_at.is_(None))
             .order_by(User.created_at.desc())
         ).all()
         return [
@@ -50,7 +50,7 @@ def get_all_users():
                 User.is_active,
             )
             .outerjoin(UserProfile, UserProfile.user_id == User.id)
-            .where(User.role != "superadmin")
+            .where(User.role != "superadmin", User.deleted_at.is_(None))
             .order_by(User.created_at.desc())
         ).all()
 
@@ -106,7 +106,7 @@ def get_users_for_admin(admin_id: int):
                 User.is_active,
             )
             .outerjoin(UserProfile, UserProfile.user_id == User.id)
-            .where(User.admin_id == admin_id, User.role != "superadmin")
+            .where(User.admin_id == admin_id, User.role != "superadmin", User.deleted_at.is_(None))
             .order_by(User.created_at.desc())
         ).all()
 
@@ -146,7 +146,7 @@ def get_admins_overview():
                 User.address,
                 User.created_at,
             )
-            .where(User.role == "admin")
+            .where(User.role == "admin", User.deleted_at.is_(None))
             .order_by(User.created_at.desc())
         ).all()
 
@@ -154,13 +154,13 @@ def get_admins_overview():
         for row in rows:
             admin_id = row[0]
             user_count = db.execute(
-                select(func.count(User.id)).where(User.admin_id == admin_id)
+                select(func.count(User.id)).where(User.admin_id == admin_id, User.deleted_at.is_(None))
             ).scalar() or 0
             social_accounts = {}
             social_rows = db.execute(
                 select(SocialAccount.platform, func.count(SocialAccount.id))
                 .join(User, SocialAccount.user_id == User.id)
-                .where(User.admin_id == admin_id)
+                .where(User.admin_id == admin_id, User.deleted_at.is_(None))
                 .group_by(SocialAccount.platform)
             ).all()
             for platform, cnt in social_rows:
@@ -169,7 +169,7 @@ def get_admins_overview():
                 select(func.count(ScheduledPost.id))
                 .join(PostTemplate, ScheduledPost.template_id == PostTemplate.id)
                 .join(User, PostTemplate.user_id == User.id)
-                .where(User.admin_id == admin_id)
+                .where(User.admin_id == admin_id, User.deleted_at.is_(None))
             ).scalar() or 0
             result.append({
                 "id": row[0],
@@ -189,19 +189,19 @@ def get_admin_overview_detail(admin_id: int):
     with SessionLocal() as db:
         admin = db.execute(
             select(User.id, User.email, User.personal_name, User.org_name, User.address, User.created_at)
-            .where(User.id == admin_id, User.role == "admin")
+            .where(User.id == admin_id, User.role == "admin", User.deleted_at.is_(None))
         ).first()
         if not admin:
             return None
 
         user_count = db.execute(
-            select(func.count(User.id)).where(User.admin_id == admin_id)
+            select(func.count(User.id)).where(User.admin_id == admin_id, User.deleted_at.is_(None))
         ).scalar() or 0
         total_posts = db.execute(
             select(func.count(ScheduledPost.id))
             .join(PostTemplate, ScheduledPost.template_id == PostTemplate.id)
             .join(User, PostTemplate.user_id == User.id)
-            .where(User.admin_id == admin_id)
+            .where(User.admin_id == admin_id, User.deleted_at.is_(None))
         ).scalar() or 0
 
         social_accounts = {}
@@ -209,7 +209,7 @@ def get_admin_overview_detail(admin_id: int):
         rows = db.execute(
             select(SocialAccount.platform, SocialAccount.account_name, SocialAccount.account_email, User.email)
             .join(User, SocialAccount.user_id == User.id)
-            .where(User.admin_id == admin_id)
+            .where(User.admin_id == admin_id, User.deleted_at.is_(None))
             .order_by(SocialAccount.platform)
         ).all()
         for platform, account_name, account_email, user_email in rows:
