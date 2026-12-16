@@ -11,6 +11,7 @@ from app.api.v1.calendar import router as calendar_router
 from app.api.v1.media import router as media_router
 from app.api.v1.notifications import router as notifications_router
 from app.api.v1.posts import router as posts_router
+from app.api.v1.profile import router as profile_router
 from app.api.v1.social_accounts import router as social_accounts_router
 from app.api.v1.superadmin import router as superadmin_router
 from app.api.v1.users import router as users_router
@@ -62,6 +63,7 @@ app.include_router(auth_router)
 app.include_router(social_accounts_router)
 app.include_router(media_router)
 app.include_router(users_router)
+app.include_router(profile_router)
 app.include_router(posts_router)
 app.include_router(approvals_router)
 app.include_router(analytics_router)

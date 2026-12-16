@@ -111,6 +111,7 @@ def create_user(
             "invite_code": user.invite_code,
             "timezone": user.timezone,
             "personal_name": user.personal_name,
+            "profile_image": user.profile_image,
             "org_name": user.org_name,
             "address": user.address,
             "is_active": user.is_active,
@@ -137,6 +138,7 @@ def get_user_by_email(email: str):
             "last_login_at": user.last_login_at,
             "created_at": user.created_at,
             "personal_name": user.personal_name,
+            "profile_image": user.profile_image,
             "org_name": user.org_name,
             "address": user.address,
             "is_active": user.is_active,
@@ -164,8 +166,25 @@ def get_user_by_id(user_id: int):
             "deleted_at": user.deleted_at,
             "org_name": user.org_name,
             "personal_name": user.personal_name,
+            "profile_image": user.profile_image,
         }
 
+
+
+def replace_profile_image(user_id: int, profile_image: str) -> str | None:
+    """Set an account's profile image and return its previous URL after commit."""
+    with SessionLocal() as db:
+        try:
+            user = db.get(User, user_id)
+            if not user:
+                raise LookupError("Authenticated user no longer exists")
+            previous_url = user.profile_image
+            user.profile_image = profile_image
+            db.commit()
+            return previous_url
+        except Exception:
+            db.rollback()
+            raise
 
 def _add_account_audit(db, actor: User, target: User, action: str,
                        old_value: str | None, new_value: str | None):
@@ -304,6 +323,7 @@ def list_managed_accounts(page: int = 1, limit: int = 10, role: str | None = Non
                 "is_active": user.is_active, "admin_id": user.admin_id,
                 "org_name": user.org_name, "address": user.address,
                 "personal_name": user.personal_name,
+                "profile_image": user.profile_image,
                 "name": user.org_name or brand_name, "last_login_at": user.last_login_at,
                 "created_at": user.created_at, "persona": persona,
                 "industry": industry, "brand_name": brand_name,
@@ -339,6 +359,7 @@ def get_managed_account(user_id: int):
                 "is_active": user.is_active, "admin_id": user.admin_id,
                 "org_name": user.org_name, "address": user.address,
                 "personal_name": user.personal_name,
+                "profile_image": user.profile_image,
                 "created_at": user.created_at, "last_login_at": user.last_login_at,
                 "persona": profile.persona if profile else None,
                 "industry": profile.industry if profile else None,
@@ -709,6 +730,7 @@ def get_superadmin():
             "invite_code": user.invite_code,
             "org_name": user.org_name,
             "personal_name": user.personal_name,
+            "profile_image": user.profile_image,
             "address": user.address,
             "created_at": user.created_at,
         }

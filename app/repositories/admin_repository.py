@@ -48,6 +48,7 @@ def get_all_users():
                     .scalar_subquery()
                 ).label("total_posts"),
                 User.is_active,
+                User.profile_image,
             )
             .outerjoin(UserProfile, UserProfile.user_id == User.id)
             .where(User.role != "superadmin", User.deleted_at.is_(None))
@@ -75,6 +76,7 @@ def get_all_users():
                 "total_templates": row[9] or 0,
                 "total_posts": row[10] or 0,
                 "is_active": row[11],
+                "profile_image": row[12],
             })
         return result
 
@@ -104,6 +106,7 @@ def get_users_for_admin(admin_id: int):
                     .scalar_subquery()
                 ).label("total_posts"),
                 User.is_active,
+                User.profile_image,
             )
             .outerjoin(UserProfile, UserProfile.user_id == User.id)
             .where(User.admin_id == admin_id, User.role != "superadmin", User.deleted_at.is_(None))
@@ -131,6 +134,7 @@ def get_users_for_admin(admin_id: int):
                 "total_templates": row[9] or 0,
                 "total_posts": row[10] or 0,
                 "is_active": row[11],
+                "profile_image": row[12],
             })
         return result
 
@@ -145,6 +149,7 @@ def get_admins_overview():
                 User.org_name,
                 User.address,
                 User.created_at,
+                User.profile_image,
             )
             .where(User.role == "admin", User.deleted_at.is_(None))
             .order_by(User.created_at.desc())
@@ -178,6 +183,7 @@ def get_admins_overview():
                 "org_name": row[3] or row[1],
                 "address": row[4],
                 "created_at": row[5],
+                "profile_image": row[6],
                 "user_count": user_count,
                 "total_posts": total_posts,
                 "social_accounts": social_accounts,
