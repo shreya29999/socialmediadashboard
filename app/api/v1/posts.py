@@ -77,7 +77,7 @@ router = APIRouter(
 
 def _ensure_manual_publish_allowed(post: dict):
     owner = get_user_by_id(post["user_id"])
-    if owner and owner.get("admin_id"):
+    if owner and owner.get("admin_id") and owner.get("role") not in ("admin", "superadmin"):
         raise HTTPException(
             status_code=400,
             detail=(
@@ -823,7 +823,12 @@ def publish_now(
         )
 
     owner = get_user_by_id(post["user_id"])
-    if owner and owner.get("admin_id") and post["status"] == "draft":
+    if (
+        owner
+        and owner.get("admin_id")
+        and owner.get("role") not in ("admin", "superadmin")
+        and post["status"] == "draft"
+    ):
         scheduled_at = datetime.now(timezone.utc)
         schedule_timezone = (
             post.get("timezone")

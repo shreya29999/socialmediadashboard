@@ -223,6 +223,12 @@ def send_confirmation_task():
             if post["confirmation_sent_at"]:
                 continue
             owner = get_user_by_id(post["user_id"])
+            # Admins can schedule their own posts without routing them through
+            # another approval stage. Mark them approved so the normal due-post
+            # publisher can pick them up at the scheduled time.
+            if owner and owner.get("role") in ("admin", "superadmin"):
+                approve_post(post["id"])
+                continue
             raw_token = generate_confirmation_token()
             hashed = hash_token(raw_token)
             if not save_admin_token(post["id"], hashed):
