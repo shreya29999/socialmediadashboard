@@ -15,7 +15,6 @@ from app.repositories.worker_repository import (
     update_post_status,
     update_target_status,
     create_post_targets,
-    save_confirmation_token,
     mark_confirmation_sent,
     get_post_by_token,
     approve_post,
@@ -41,7 +40,6 @@ from app.repositories.post_repository import (
 from app.repositories.social_account_repository import get_social_account_by_id
 from app.repositories.user_repository import get_user_by_id, get_users_with_complete_profiles
 from app.services.email import (
-    send_confirmation_email,
     send_success_email,
     send_failure_email,
     send_expired_email,
@@ -216,98 +214,64 @@ def generate_post_task(
 
 @celery_app.task(name="tasks.send_confirmation_task")
 def send_confirmation_task():
-    logger.info("Checking for posts due for confirmation")
+    logger.info("Checking for scheduled posts requiring admin approval")
     posts = get_posts_due_for_confirmation()
     if not posts:
         return
     for post in posts:
-        approval_started = False
-        confirmation_email_sent = False
         try:
             if post["confirmation_sent_at"]:
                 continue
             owner = get_user_by_id(post["user_id"])
             raw_token = generate_confirmation_token()
             hashed = hash_token(raw_token)
-            if not save_confirmation_token(post["id"], hashed):
-                raise RuntimeError(f"Could not save confirmation token for post {post['id']}")
+            if not save_admin_token(post["id"], hashed):
+                raise RuntimeError(f"Could not save admin approval token for post {post['id']}")
             create_approval_stage(post["id"])
-            update_post_status(post["id"], "awaiting_hr_approval")
-            approval_started = True
-            approve_url = f"{BASE_URL}/approvals/{post['id']}/hr-approve?token={raw_token}"
-            reject_url = f"{BASE_URL}/approvals/{post['id']}/hr-reject?token={raw_token}"
+            update_post_status(post["id"], "awaiting_admin_approval")
             scheduled_at = format_schedule_for_email(
                 post["scheduled_at"],
-                "Asia/Kolkata",
+                owner.get("timezone") or "UTC",
                 include_utc=False,
             )
-            confirmation_email_sent = send_confirmation_email(
-                to_email=owner["email"],
+            admin = get_user_by_id(owner["admin_id"]) if owner.get("admin_id") else None
+            if not admin:
+                logger.error("No assigned admin found for post %s; leaving it scheduled", post["id"])
+                update_post_status(post["id"], "scheduled")
+                continue
+            approve_url = f"{BASE_URL}/approvals/{post['id']}/admin-approve?token={raw_token}"
+            reject_url = f"{BASE_URL}/approvals/{post['id']}/admin-reject?token={raw_token}"
+            admin_scheduled_at = build_schedule_label(post["scheduled_at"])
+            email_sent = send_admin_approval_email(
+                to_email=admin["email"],
                 post_content=post["content_text"],
                 platforms=post["platforms"],
-                scheduled_at=scheduled_at,
+                scheduled_at=admin_scheduled_at,
                 approve_url=approve_url,
                 reject_url=reject_url,
+                hr_status="pending",
+                user_email=owner["email"],
                 post_url=f"{FRONTEND_URL}/posts/{post['id']}/view",
+                decision_ready=True,
                 title=post.get("title"),
             )
-            if not confirmation_email_sent:
+            if not email_sent:
                 update_post_status(post["id"], "scheduled")
-                approval_started = False
-                logger.error("Confirmation email delivery failed for post %s", post["id"])
+                logger.error("Admin approval email delivery failed for post %s", post["id"])
                 continue
             if not mark_confirmation_sent(post["id"]):
-                raise RuntimeError(f"Could not mark confirmation sent for post {post['id']}")
-            if owner.get("admin_id"):
-                admin = get_user_by_id(owner["admin_id"])
-                if admin:
-                    admin_scheduled_at = build_schedule_label(
-                        post["scheduled_at"],
-                    )
-                    logger.info(
-                        "Sending admin review mail | post_id=%s | timezone=%s | admin_timezone=%s | label=%s",
-                        post["id"],
-                        post.get("timezone") or owner.get("timezone") or "UTC",
-                        admin.get("timezone") or "UTC",
-                        admin_scheduled_at,
-                    )
-                    send_admin_approval_email(
-                        to_email=admin["email"],
-                        post_content=post["content_text"],
-                        platforms=post["platforms"],
-                        scheduled_at=admin_scheduled_at,
-                        approve_url="",
-                        reject_url="",
-                        hr_status="pending",
-                        user_email=owner["email"],
-                        post_url=f"{FRONTEND_URL}/posts/{post['id']}/view",
-                        decision_ready=False,
-                        title=post.get("title"),
-                    )
-                    create_notification(
-                        user_id=admin["id"],
-                        type="admin_post_scheduled",
-                        title="Post scheduled for review",
-                        message=f"A post from {owner['email']} is awaiting User review.",
-                        link="/admin/pending",
-                        post_id=post["id"],
-                    )
+                raise RuntimeError(f"Could not mark approval request sent for post {post['id']}")
             create_notification(
-                user_id=post["user_id"],
-                type="hr_approval_requested",
+                user_id=admin["id"],
+                type="admin_approval_requested",
                 title="Post awaiting your approval",
-                message=f"Your post scheduled for {scheduled_at} needs approval before it goes live.",
-                link=f"/posts/{post['id']}",
+                message=f"A post from {owner['email']} is scheduled for {scheduled_at} and needs your approval.",
+                link="/admin/pending",
                 post_id=post["id"],
             )
-            logger.info("User confirmation sent for post %s", post["id"])
+            logger.info("Admin approval requested for post %s", post["id"])
         except Exception:
-            if approval_started and not confirmation_email_sent:
-                try:
-                    update_post_status(post["id"], "scheduled")
-                except Exception:
-                    logger.exception("Failed to restore post %s after confirmation failure", post["id"])
-            logger.exception("Failed to send confirmation for post %s", post["id"])
+            logger.exception("Failed to request admin approval for post %s", post["id"])
 
 
 def escalate_to_admin(post_id: int, hr_status: str, hr_reason: str = None):

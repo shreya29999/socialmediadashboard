@@ -44,7 +44,6 @@ from app.repositories.post_repository import (
     get_template_by_id,
     pause_template,
     resume_template,
-    save_confirmation_token,
     update_post,
     update_post_status,
     update_post_template,
@@ -55,14 +54,14 @@ from app.repositories.brand_repository import get_brand_by_id
 from app.repositories.social_account_repository import (
     get_brand_social_account_by_id,
 )
-from app.repositories.worker_repository import create_post_targets
+from app.repositories.worker_repository import create_post_targets, save_admin_token
 from app.schemas.posts import (
     CreatePostRequest,
     GeneratePostRequest,   
     SubmitPostRequest,
     UpdatePostRequest,
 )
-from app.services.email import send_confirmation_email
+from app.services.email import send_admin_approval_email
 
 from app.workers.tasks import (
     publish_post_task,
@@ -1124,24 +1123,24 @@ def repost(
     raw_token = generate_confirmation_token()
     hashed = hash_token(raw_token)
 
-    save_confirmation_token(
+    save_admin_token(
         new_post_id,
         hashed,
     )
 
     update_post_status(
         new_post_id,
-        "awaiting_hr_approval",
+        "awaiting_admin_approval",
     )
 
     approve_url = (
         f"{BASE_URL}/approvals/"
-        f"{new_post_id}/hr-approve?token={raw_token}"
+        f"{new_post_id}/admin-approve?token={raw_token}"
     )
 
     reject_url = (
         f"{BASE_URL}/approvals/"
-        f"{new_post_id}/hr-reject?token={raw_token}"
+        f"{new_post_id}/admin-reject?token={raw_token}"
     )
 
     scheduled_str = format_schedule_for_email(
@@ -1150,21 +1149,9 @@ def repost(
         include_utc=False,
     )
 
-    send_confirmation_email(
-        to_email=owner["email"],
-        post_content=req.content_text,
-        platforms=req.platforms,
-        scheduled_at=scheduled_str,
-        approve_url=approve_url,
-        reject_url=reject_url,
-        post_url=f"{FRONTEND_URL}/posts/{new_post_id}/view",
-        title=post_title,
-    )
-
     if owner.get("admin_id"):
         admin = get_user_by_id(owner["admin_id"])
         if admin:
-            from app.services.email import send_admin_approval_email
             admin_scheduled_str = build_schedule_label(
                 start_local,
             )
@@ -1180,22 +1167,22 @@ def repost(
                 post_content=req.content_text,
                 platforms=req.platforms,
                 scheduled_at=admin_scheduled_str,
-                approve_url="",
-                reject_url="",
+                approve_url=approve_url,
+                reject_url=reject_url,
                 hr_status="pending",
                 user_email=owner["email"],
                 post_url=f"{FRONTEND_URL}/posts/{new_post_id}/view",
-                decision_ready=False,
+                decision_ready=True,
                 title=post_title,
             )
 
     create_notification(
         user_id=user_id,
-        type="hr_approval_requested",
-        title="Repost awaiting your approval",
+        type="admin_approval_requested",
+        title="Repost awaiting admin approval",
         message=(
             f"Your repost scheduled for {scheduled_str} "
-            "needs approval before it goes live."
+            "has been sent to your admin for approval."
         ),
         link=f"/posts/{new_post_id}",
         post_id=new_post_id,

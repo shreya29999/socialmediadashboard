@@ -41,6 +41,7 @@ from app.schemas.auth import DashboardRejectRequest
 from app.schemas.categories import ProfileCategoryRequestReject
 from app.services.email import send_profile_category_decision_email
 from app.core.utils import hash_token
+from app.workers.tasks import publish_due_posts_task
 
 
 router = APIRouter(
@@ -391,8 +392,19 @@ def admin_approve_dashboard(
 
     admin_final_approve(post_id)
 
+    # Run the normal due-post selector immediately after approval. It will
+    # publish this post if its scheduled time has arrived; future posts remain
+    # queued for the periodic Celery Beat check.
+    try:
+        publish_due_posts_task.delay()
+    except Exception:
+        logger.exception(
+            "Could not trigger due-post check after approving post %s",
+            post_id,
+        )
+
     return {
-        "message": f"Post {post_id} approved and queued for publishing ✅",
+        "message": f"Post {post_id} approved. It will publish at its scheduled time.",
     }
 
 

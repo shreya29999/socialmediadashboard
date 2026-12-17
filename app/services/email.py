@@ -356,15 +356,13 @@ def send_admin_approval_email(
         )
         email_subject = f"Post Rejected by User – Admin Review Required: {subject_title}"
     else:
-        email_heading = "New Post Created – Waiting for User Review"
+        email_heading = "New Post Submitted - Admin Approval Required"
         status_html = (
-            "<p><strong>Post Status:</strong> Pending User Review.</p>"
-            "<p>The post has been created and is waiting for the user to review it. "
-            "<strong>No admin action is required at this stage.</strong> "
-            "You will receive another email when the user has reviewed the post "
-            "and it is ready for your final approval.</p>"
+            "<p><strong>Post Status:</strong> Pending Admin Review.</p>"
+            "<p>The user submitted this post for your approval. "
+            "Approve it to publish at the scheduled time.</p>"
         )
-        email_subject = f"New Post Created – Waiting for User Review: {subject_title}"
+        email_subject = f"Post Submitted - Admin Approval Required: {subject_title}"
 
     decision_actions = (
         f'<p style="margin: 20px 0;">'
@@ -373,7 +371,7 @@ def send_admin_approval_email(
         f'<a href="{escape_html(reject_url, quote=True)}" '
         f'style="background:#e74c3c;color:white;padding:10px 18px;text-decoration:none;border-radius:6px;">Reject</a>'
         f'</p>'
-        if decision_ready and hr_status in ("approved", "rejected")
+        if decision_ready
         else ""
     )
 

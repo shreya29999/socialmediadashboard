@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.dependencies import get_current_user
 from app.core.utils import verify_confirmation_token
+from app.core.logging import logger
 
 from app.repositories.post_repository import (
     get_post_by_id,
@@ -18,7 +19,7 @@ from app.repositories.approval_repository import (
 
 from app.schemas.auth import DashboardRejectRequest, RejectRequest
 
-from app.workers.tasks import escalate_to_admin
+from app.workers.tasks import escalate_to_admin, publish_due_posts_task
 
 
 router = APIRouter(
@@ -253,8 +254,19 @@ def admin_approve_email(
 
     admin_final_approve(post_id)
 
+    # The email link is a separate approval route from the admin dashboard.
+    # Trigger the same due-post check here so already-due posts are queued
+    # immediately; future posts remain for the scheduled Celery Beat check.
+    try:
+        publish_due_posts_task.delay()
+    except Exception:
+        logger.exception(
+            "Could not trigger due-post check after email approval for post %s",
+            post_id,
+        )
+
     return {
-        "message": "Admin approved. Post is being published.",
+        "message": "Admin approved. The post will publish at its scheduled time.",
         "post_id": post_id,
     }
 
