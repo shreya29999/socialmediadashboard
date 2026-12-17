@@ -1,8 +1,8 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.db.models import (
     AccountManagementAuditLog,
@@ -780,13 +780,26 @@ def approve_password_reset_request(
     reset_expires_at: datetime,
 ) -> str | None:
     now = datetime.now(timezone.utc)
+    superadmin = aliased(User)
     with SessionLocal() as db:
         result = db.execute(
             update(User)
             .where(
                 User.password_reset_approval_token_hash == approval_token_hash,
                 User.password_reset_approval_expires_at > now,
-                User.password_reset_approval_admin_id == User.admin_id,
+                or_(
+                    and_(
+                        User.role == "user",
+                        User.password_reset_approval_admin_id == User.admin_id,
+                    ),
+                    and_(
+                        User.role == "admin",
+                        User.password_reset_approval_admin_id
+                        == select(superadmin.id)
+                        .where(superadmin.role == "superadmin")
+                        .scalar_subquery(),
+                    ),
+                ),
             )
             .values(
                 password_reset_approval_token_hash=None,
@@ -804,13 +817,26 @@ def approve_password_reset_request(
 
 def reject_password_reset_request(approval_token_hash: str) -> bool:
     now = datetime.now(timezone.utc)
+    superadmin = aliased(User)
     with SessionLocal() as db:
         result = db.execute(
             update(User)
             .where(
                 User.password_reset_approval_token_hash == approval_token_hash,
                 User.password_reset_approval_expires_at > now,
-                User.password_reset_approval_admin_id == User.admin_id,
+                or_(
+                    and_(
+                        User.role == "user",
+                        User.password_reset_approval_admin_id == User.admin_id,
+                    ),
+                    and_(
+                        User.role == "admin",
+                        User.password_reset_approval_admin_id
+                        == select(superadmin.id)
+                        .where(superadmin.role == "superadmin")
+                        .scalar_subquery(),
+                    ),
+                ),
             )
             .values(
                 password_reset_approval_token_hash=None,

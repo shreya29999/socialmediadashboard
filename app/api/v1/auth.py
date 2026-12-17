@@ -211,7 +211,7 @@ def login(req: LoginRequest):
 def forgot_password(req: ForgotPasswordRequest):
     user = get_user_by_email(normalize_email(req.email))
     if user:
-        if user.get("role") in {"admin", "superadmin"}:
+        if user.get("role") == "superadmin":
             if not BASE_URL:
                 logger.error("Password reset email URL is not configured")
             else:
@@ -232,20 +232,27 @@ def forgot_password(req: ForgotPasswordRequest):
                     expires_minutes=PASSWORD_RESET_EXPIRES_MINUTES,
                 ):
                     logger.error("Password reset email delivery failed")
-        elif user.get("role") == "user":
-            admin = get_user_by_id(user.get("admin_id")) if user.get("admin_id") else None
+        elif user.get("role") in {"user", "admin"}:
+            approver = (
+                get_user_by_id(user.get("admin_id"))
+                if user.get("role") == "user" and user.get("admin_id")
+                else get_superadmin()
+                if user.get("role") == "admin"
+                else None
+            )
+            expected_role = "admin" if user.get("role") == "user" else "superadmin"
             if not BASE_URL:
                 logger.error("Password reset approval URL is not configured")
             elif (
-                admin
-                and admin.get("role") == "admin"
-                and admin.get("is_active", True)
-                and admin.get("deleted_at") is None
+                approver
+                and approver.get("role") == expected_role
+                and approver.get("is_active", True)
+                and approver.get("deleted_at") is None
             ):
                 token = generate_confirmation_token()
                 save_password_reset_approval_request(
                     user["id"],
-                    admin["id"],
+                    approver["id"],
                     hash_token(token),
                     datetime.now(timezone.utc)
                     + timedelta(hours=PASSWORD_RESET_APPROVAL_EXPIRES_HOURS),
@@ -255,13 +262,14 @@ def forgot_password(req: ForgotPasswordRequest):
                     f"?token={quote(token)}"
                 )
                 if not send_password_reset_approval_email(
-                    admin["email"], user["email"], approval_url
+                    approver["email"], user["email"], approval_url
                 ):
                     logger.error("Password reset approval email delivery failed")
             else:
                 logger.warning(
-                    "Password reset requested for user without an active assigned admin | user_id=%s",
+                    "Password reset requested without an active approver | user_id=%s role=%s",
                     user["id"],
+                    user.get("role"),
                 )
 
     return {
@@ -376,8 +384,8 @@ def password_reset_approval_page(token: str = Query(..., min_length=1, max_lengt
               <p class="eyebrow">Account security</p>
               <h1>Password reset request</h1>
               <p class="description">
-                A user on your team asked to reset their password. Choose whether
-                to approve or reject this request.
+                An account requested a password reset. Choose whether to approve
+                or reject this request.
               </p>
               <div class="actions">
                 <form method="post" action="/auth/password-reset-approval/approve?token={safe_token}">

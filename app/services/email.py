@@ -87,7 +87,7 @@ def send_password_reset_approval_email(
     html_body = f"""
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
         <h2 style="color: #2c3e50;">Password reset approval requested</h2>
-        <p>{escape_html(user_email)} requested permission to reset their password.</p>
+        <p>{escape_html(user_email)} requested approval to reset their password.</p>
         <p><a href="{escape_html(approval_url, quote=True)}"
            style="background: #2563eb; color: white; padding: 10px 18px;
                   text-decoration: none; border-radius: 6px;">Review request</a></p>
