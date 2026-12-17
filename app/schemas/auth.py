@@ -31,6 +31,16 @@ class ResetPasswordRequest(BaseModel):
     new_password: str = Field(min_length=8)
 
 
+class VerifyOnboardingOTPRequest(BaseModel):
+    email: str
+    otp: str = Field(min_length=6, max_length=6)
+
+
+class CompleteOnboardingRequest(BaseModel):
+    setup_token: str = Field(min_length=32, max_length=128)
+    new_password: str = Field(min_length=8)
+
+
 class RejectRequest(BaseModel):
     token  : str
     reason : Optional[str] = None

@@ -3,7 +3,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class CreateAdminRequest(BaseModel):
     email        : str
-    password     : str
+    password     : Optional[str] = None
     invite_code  : Optional[str] = None
     personal_name: str
     org_name     : str

@@ -6,6 +6,7 @@ from fastapi import Query
 from app.api.dependencies import get_current_superadmin
 from app.core.helpers import normalize_email
 from app.core.utils import create_access_token, hash_password
+from app.services.onboarding import create_managed_account
 from app.repositories.admin_repository import get_admin_overview_detail, get_admins_overview
 from app.repositories.post_repository import get_all_posts_for_superadmin
 from app.repositories.user_repository import (
@@ -59,17 +60,17 @@ def create_admin_account(
     if not personal_name:
         raise HTTPException(status_code=400, detail="Personal name is required")
 
-    hashed = hash_password(req.password)
-
-    user = create_user(
-        email,
-        hashed,
-        role="admin",
-        invite_code=req.invite_code,
-        personal_name=personal_name,
-        org_name=org_name,
-        address=req.address,
-    )
+    try:
+        user = create_managed_account(
+            email,
+            role="admin",
+            invite_code=req.invite_code,
+            personal_name=personal_name,
+            org_name=org_name,
+            address=req.address,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     return {
         "message": "Admin created successfully ✅",

@@ -10,7 +10,7 @@ from app.api.dependencies import (
     require_owning_admin,
 )
 from app.core.helpers import normalize_email
-from app.core.utils import hash_password
+from app.services.onboarding import create_managed_account
 
 from app.repositories.admin_repository import (
     get_all_users,
@@ -31,7 +31,6 @@ from app.repositories.category_repository import (
 )
 from app.repositories.post_repository import get_post_by_id
 from app.repositories.user_repository import (
-    create_user,
     get_user_by_email,
     get_user_by_id,
 )
@@ -299,21 +298,20 @@ def admin_create_user(
             detail="Email already registered",
         )
 
-    hashed = hash_password(req.password)
-
-    user = create_user(
-        email,
-        hashed,
-        role="user",
-        admin_id=actor["id"],
-        org_name=actor.get("org_name"),
-    )
+    try:
+        user = create_managed_account(
+            email,
+            role="user",
+            admin_id=actor["id"],
+            org_name=actor.get("org_name"),
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     return {
         "message": "User created successfully ✅",
         "user_id": user["id"],
         "email": user["email"],
-        "password": req.password,
         "admin_id": actor["id"],
     }
 

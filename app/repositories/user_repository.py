@@ -63,6 +63,7 @@ def create_user(
     org_name: str | None = None,
     address: str | None = None,
     timezone: str = "UTC",
+    must_change_password: bool = False,
 ):
     with SessionLocal() as db:
         if role == "superadmin":
@@ -82,6 +83,7 @@ def create_user(
             personal_name=personal_name,
             org_name=org_name,
             address=address,
+            must_change_password=must_change_password,
         )
 
         db.add(user)
@@ -117,6 +119,7 @@ def create_user(
             "is_active": user.is_active,
             "auth_version": user.auth_version,
             "deleted_at": user.deleted_at,
+            "must_change_password": user.must_change_password,
         }
 
 
@@ -144,6 +147,7 @@ def get_user_by_email(email: str):
             "is_active": user.is_active,
             "auth_version": user.auth_version,
             "deleted_at": user.deleted_at,
+            "must_change_password": user.must_change_password,
         }
 
 
@@ -167,6 +171,7 @@ def get_user_by_id(user_id: int):
             "org_name": user.org_name,
             "personal_name": user.personal_name,
             "profile_image": user.profile_image,
+            "must_change_password": user.must_change_password,
         }
 
 
@@ -869,3 +874,38 @@ def reset_user_password(token_hash: str, password_hash: str) -> bool:
         updated_user_id = result.scalar_one_or_none()
         db.commit()
         return updated_user_id is not None
+
+
+def save_onboarding_otp(user_id: int, otp_hash: str, expires_at: datetime) -> bool:
+    with SessionLocal() as db:
+        result = db.execute(update(User).where(User.id == user_id).values(
+            onboarding_otp_hash=otp_hash, onboarding_otp_expires_at=expires_at,
+            onboarding_token_hash=None, onboarding_token_expires_at=None,
+        ))
+        db.commit()
+        return result.rowcount == 1
+
+
+def verify_onboarding_otp(user_id: int, otp_hash: str, token_hash: str, expires_at: datetime) -> bool:
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        result = db.execute(update(User).where(
+            User.id == user_id, User.must_change_password.is_(True),
+            User.onboarding_otp_hash == otp_hash, User.onboarding_otp_expires_at > now,
+        ).values(onboarding_otp_hash=None, onboarding_otp_expires_at=None,
+                 onboarding_token_hash=token_hash, onboarding_token_expires_at=expires_at))
+        db.commit()
+        return result.rowcount == 1
+
+
+def complete_onboarding_by_token(token_hash: str, password_hash: str) -> bool:
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        result = db.execute(update(User).where(
+            User.must_change_password.is_(True), User.onboarding_token_hash == token_hash,
+            User.onboarding_token_expires_at > now,
+        ).values(password_hash=password_hash, must_change_password=False,
+                 onboarding_token_hash=None, onboarding_token_expires_at=None,
+                 auth_version=User.auth_version + 1))
+        db.commit()
+        return result.rowcount == 1

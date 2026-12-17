@@ -1,4 +1,5 @@
 from datetime import datetime, timezone, timedelta
+import secrets
 from html import escape
 from urllib.parse import quote
 import httpx
@@ -48,10 +49,12 @@ from app.repositories.user_repository import (
     approve_password_reset_request,
     reject_password_reset_request,
     reset_user_password,
+    save_onboarding_otp, verify_onboarding_otp, complete_onboarding_by_token,
 )
 from app.services.email import (
     send_password_reset_email,
     send_password_reset_approval_email,
+    send_onboarding_otp_email,
 )
 from app.integrations.admin_utils import resolve_admin_for_signup
 
@@ -60,11 +63,14 @@ from app.schemas.auth import (
     LoginRequest,
     RegisterRequest,
     ResetPasswordRequest,
+    VerifyOnboardingOTPRequest, CompleteOnboardingRequest,
 )
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 PASSWORD_RESET_EXPIRES_MINUTES = 30
 PASSWORD_RESET_APPROVAL_EXPIRES_HOURS = 24
+ONBOARDING_OTP_MINUTES = 10
+ONBOARDING_TOKEN_MINUTES = 15
 
 
 # ═══════════════════════════════════════════════════════════
@@ -188,6 +194,15 @@ def login(req: LoginRequest):
     if not user.get("is_active", True) or user.get("deleted_at") is not None:
         raise HTTPException(status_code=403, detail="This account is inactive or unavailable")
 
+    if user.get("must_change_password"):
+        otp = f"{secrets.randbelow(1_000_000):06d}"
+        if not save_onboarding_otp(user["id"], hash_token(otp), datetime.now(timezone.utc) + timedelta(minutes=ONBOARDING_OTP_MINUTES)):
+            raise HTTPException(status_code=500, detail="Unable to start account verification")
+        if not send_onboarding_otp_email(user["email"], otp):
+            raise HTTPException(status_code=502, detail="Verification email delivery failed")
+        return {"message": "Email verification required", "otp_required": True,
+                "email": user["email"], "role": user["role"]}
+
     update_last_login(user["id"])
 
     token = create_access_token(
@@ -205,6 +220,27 @@ def login(req: LoginRequest):
         "admin_id": user.get("admin_id"),
         "default_brand": default_brand,
     }
+
+
+@router.post("/onboarding/verify-otp")
+def verify_onboarding_email(req: VerifyOnboardingOTPRequest):
+    user = get_user_by_email(normalize_email(req.email))
+    setup_token = secrets.token_urlsafe(48)
+    if not user or not user.get("must_change_password") or not verify_onboarding_otp(
+        user["id"], hash_token(req.otp), hash_token(setup_token),
+        datetime.now(timezone.utc) + timedelta(minutes=ONBOARDING_TOKEN_MINUTES),
+    ):
+        raise HTTPException(status_code=400, detail="Invalid or expired verification code")
+    return {"message": "Email verified", "setup_token": setup_token,
+            "expires_in_minutes": ONBOARDING_TOKEN_MINUTES}
+
+
+@router.post("/onboarding/create-password")
+def create_onboarding_password(req: CompleteOnboardingRequest):
+    # User identity is derived from the one-use random token stored for that account.
+    if not complete_onboarding_by_token(hash_token(req.setup_token), hash_password(req.new_password)):
+        raise HTTPException(status_code=400, detail="Invalid or expired password setup token")
+    return {"message": "Password created. Please sign in with your new password."}
 
 
 @router.post("/forgot-password")
