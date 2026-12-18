@@ -36,6 +36,10 @@ class VerifyOnboardingOTPRequest(BaseModel):
     otp: str = Field(min_length=6, max_length=6)
 
 
+class ResendOnboardingOTPRequest(BaseModel):
+    email: str
+
+
 class CompleteOnboardingRequest(BaseModel):
     setup_token: str = Field(min_length=32, max_length=128)
     new_password: str = Field(min_length=8)

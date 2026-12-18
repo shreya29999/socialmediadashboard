@@ -46,16 +46,19 @@ from app.repositories.user_repository import (
     get_superadmin,
     save_password_reset_token,
     save_password_reset_approval_request,
-    approve_password_reset_request,
+    approve_temporary_password_request,
     reject_password_reset_request,
     reset_user_password,
-    save_onboarding_otp, verify_onboarding_otp, complete_onboarding_by_token,
+    save_onboarding_otp, save_onboarding_otp_if_resend_allowed,
+    verify_onboarding_otp, complete_onboarding_by_token,
 )
 from app.services.email import (
     send_password_reset_email,
     send_password_reset_approval_email,
     send_onboarding_otp_email,
+    send_onboarding_credentials_email,
 )
+from app.services.onboarding import generate_temporary_password
 from app.integrations.admin_utils import resolve_admin_for_signup
 
 from app.schemas.auth import (
@@ -63,14 +66,15 @@ from app.schemas.auth import (
     LoginRequest,
     RegisterRequest,
     ResetPasswordRequest,
-    VerifyOnboardingOTPRequest, CompleteOnboardingRequest,
+    VerifyOnboardingOTPRequest, ResendOnboardingOTPRequest, CompleteOnboardingRequest,
 )
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 PASSWORD_RESET_EXPIRES_MINUTES = 30
 PASSWORD_RESET_APPROVAL_EXPIRES_HOURS = 24
-ONBOARDING_OTP_MINUTES = 10
+ONBOARDING_OTP_MINUTES = 5
 ONBOARDING_TOKEN_MINUTES = 15
+ONBOARDING_OTP_RESEND_SECONDS = 120
 
 
 # ═══════════════════════════════════════════════════════════
@@ -195,6 +199,9 @@ def login(req: LoginRequest):
         raise HTTPException(status_code=403, detail="This account is inactive or unavailable")
 
     if user.get("must_change_password"):
+        temporary_password_expires_at = user.get("temporary_password_expires_at")
+        if temporary_password_expires_at and temporary_password_expires_at <= datetime.now(timezone.utc):
+            raise HTTPException(status_code=401, detail="Temporary password has expired. Contact your administrator.")
         otp = f"{secrets.randbelow(1_000_000):06d}"
         if not save_onboarding_otp(user["id"], hash_token(otp), datetime.now(timezone.utc) + timedelta(minutes=ONBOARDING_OTP_MINUTES)):
             raise HTTPException(status_code=500, detail="Unable to start account verification")
@@ -220,6 +227,30 @@ def login(req: LoginRequest):
         "admin_id": user.get("admin_id"),
         "default_brand": default_brand,
     }
+
+
+@router.post("/onboarding/resend-otp")
+def resend_onboarding_email_otp(req: ResendOnboardingOTPRequest):
+    generic_response = {"message": "If the account is eligible, a new verification code has been sent."}
+    user = get_user_by_email(normalize_email(req.email))
+    now = datetime.now(timezone.utc)
+    if (
+        not user
+        or not user.get("must_change_password")
+        or not user.get("is_active", True)
+        or user.get("deleted_at") is not None
+    ):
+        return generic_response
+
+    otp = f"{secrets.randbelow(1_000_000):06d}"
+    resend_before = now + timedelta(minutes=ONBOARDING_OTP_MINUTES) - timedelta(seconds=ONBOARDING_OTP_RESEND_SECONDS)
+    allowed = save_onboarding_otp_if_resend_allowed(
+        user["id"], hash_token(otp),
+        now + timedelta(minutes=ONBOARDING_OTP_MINUTES), resend_before,
+    )
+    if allowed:
+        send_onboarding_otp_email(user["email"], otp)
+    return generic_response
 
 
 @router.post("/onboarding/verify-otp")
@@ -418,22 +449,22 @@ def password_reset_approval_page(token: str = Query(..., min_length=1, max_lengt
                 </svg>
               </div>
               <p class="eyebrow">Account security</p>
-              <h1>Password reset request</h1>
+              <h1>Temporary password request</h1>
               <p class="description">
-                An account requested a password reset. Choose whether to approve
+                An account requested a new temporary password. Choose whether to approve
                 or reject this request.
               </p>
               <div class="actions">
                 <form method="post" action="/auth/password-reset-approval/approve?token={safe_token}">
-                  <button class="approve" type="submit">Approve and send reset link</button>
+                  <button class="approve" type="submit">Approve and send temporary password</button>
                 </form>
                 <form method="post" action="/auth/password-reset-approval/reject?token={safe_token}">
                   <button class="reject" type="submit">Reject request</button>
                 </form>
               </div>
               <p class="note">
-                Approving sends a separate, time-limited password reset link to the
-                user. Opening this page alone does not approve the request.
+                Approving sends a temporary password to the requester. It expires
+                after 10 minutes and must be changed at first sign-in.
               </p>
             </main>
           </body>
@@ -453,13 +484,13 @@ def decide_password_reset(decision: str, token: str = Query(..., min_length=1, m
                 "<h1>Request unavailable</h1><p>This request is invalid, expired, or already handled.</p>",
                 status_code=400,
             )
-        return HTMLResponse("<h1>Password reset request rejected</h1><p>No reset link was sent.</p>")
+        return HTMLResponse("<h1>Request rejected</h1><p>No temporary password was sent.</p>")
 
-    reset_token = generate_confirmation_token()
-    user_email = approve_password_reset_request(
+    temporary_password = generate_temporary_password()
+    user_email = approve_temporary_password_request(
         token_hash,
-        hash_token(reset_token),
-        datetime.now(timezone.utc) + timedelta(minutes=PASSWORD_RESET_EXPIRES_MINUTES),
+        hash_password(temporary_password),
+        datetime.now(timezone.utc) + timedelta(minutes=10),
     )
     if not user_email:
         return HTMLResponse(
@@ -467,16 +498,13 @@ def decide_password_reset(decision: str, token: str = Query(..., min_length=1, m
             status_code=400,
         )
 
-    reset_url = f"{FRONTEND_URL.rstrip('/')}/reset-password?token={quote(reset_token)}"
-    if not send_password_reset_email(
-        user_email, reset_url, expires_minutes=PASSWORD_RESET_EXPIRES_MINUTES
-    ):
-        logger.error("Approved password reset email delivery failed")
+    if not send_onboarding_credentials_email(user_email, temporary_password):
+        logger.error("Approved temporary password email delivery failed")
         return HTMLResponse(
-            "<h1>Approval recorded</h1><p>The reset email could not be delivered. Ask the user to submit a new request.</p>",
+            "<h1>Approval recorded</h1><p>The temporary password email could not be delivered. Ask the requester to submit a new request.</p>",
             status_code=502,
         )
-    return HTMLResponse("<h1>Password reset approved</h1><p>A reset link has been sent to the user.</p>")
+    return HTMLResponse("<h1>Request approved</h1><p>A temporary password has been emailed to the requester.</p>")
 
 
 @router.get("/forgot-password", response_class=HTMLResponse)
@@ -505,11 +533,11 @@ def forgot_password_page():
           <body>
             <main>
               <h1>Forgot your password?</h1>
-              <p>Enter your account email and we’ll email the next steps if it exists.</p>
+              <p>Enter your account email to request a fresh temporary password. Your admin or superadmin must approve it.</p>
               <form id="forgot-form">
                 <label for="email">Email address</label>
                 <input id="email" type="email" required autocomplete="email">
-                <button type="submit">Send reset link</button>
+                <button type="submit">Request temporary password</button>
               </form>
               <p id="message" role="status"></p>
             </main>

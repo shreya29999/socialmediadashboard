@@ -87,18 +87,18 @@ def send_password_reset_approval_email(
 ) -> bool:
     html_body = f"""
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
-        <h2 style="color: #2c3e50;">Password reset approval requested</h2>
-        <p>{escape_html(user_email)} requested approval to reset their password.</p>
+        <h2 style="color: #2c3e50;">Temporary password requested</h2>
+        <p>{escape_html(user_email)} requested a new temporary password.</p>
         <p><a href="{escape_html(approval_url, quote=True)}"
            style="background: #2563eb; color: white; padding: 10px 18px;
                   text-decoration: none; border-radius: 6px;">Review request</a></p>
         <p>You can approve or reject the request on the review page. If approved,
-           the user will receive a separate password reset link.</p>
+           the requester will receive a temporary password that expires after 10 minutes.</p>
     </div>
     """
     return send_email(
         to_email=admin_email,
-        subject="Password reset approval requested",
+        subject="Temporary password request approval",
         html_body=html_body,
     )
 
@@ -109,7 +109,7 @@ def send_onboarding_credentials_email(to_email: str, temporary_password: str) ->
     html_body = f"""<!doctype html>
     <html lang="en">
       <body style="margin:0;padding:32px 12px;background:#f3f6fb;font-family:Arial,Helvetica,sans-serif;color:#172033;">
-        <div style="display:none;max-height:0;overflow:hidden;opacity:0;">Your SocialDesk account is ready. Sign in with your temporary password to get started.</div>
+        <div style="display:none;max-height:0;overflow:hidden;opacity:0;">Your temporary password expires in 10 minutes.</div>
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e5eaf2;border-radius:16px;">
           <tr><td style="padding:26px 32px;border-bottom:1px solid #edf0f5;">
             <table role="presentation" cellspacing="0" cellpadding="0"><tr>
@@ -118,9 +118,9 @@ def send_onboarding_credentials_email(to_email: str, temporary_password: str) ->
             </tr></table>
           </td></tr>
           <tr><td style="padding:32px;">
-            <div style="display:inline-block;padding:6px 10px;border-radius:20px;background:#eaf4ff;color:#2463a8;font-size:12px;font-weight:bold;">ACCOUNT READY</div>
-            <h1 style="margin:16px 0 10px;font-size:26px;line-height:1.25;color:#172033;">Welcome to SocialDesk</h1>
-            <p style="margin:0 0 22px;font-size:15px;line-height:1.6;color:#536176;">Your account is ready. Use this temporary password to sign in for the first time:</p>
+            <div style="display:inline-block;padding:6px 10px;border-radius:20px;background:#eaf4ff;color:#2463a8;font-size:12px;font-weight:bold;">TEMPORARY PASSWORD</div>
+            <h1 style="margin:16px 0 10px;font-size:26px;line-height:1.25;color:#172033;">Your temporary password</h1>
+            <p style="margin:0 0 22px;font-size:15px;line-height:1.6;color:#536176;">Use this temporary password to sign in. It expires in 10 minutes:</p>
             <div style="margin-bottom:12px;padding:14px 18px;border:1px solid #dbe5f2;border-radius:10px;background:#f7f9fc;">
               <div style="margin-bottom:6px;font-size:12px;font-weight:bold;letter-spacing:.5px;color:#68758a;text-transform:uppercase;">Email address</div>
               <div style="font-size:16px;font-weight:bold;line-height:1.5;overflow-wrap:anywhere;color:#172033;">{account_email}</div>
@@ -146,7 +146,7 @@ def send_onboarding_otp_email(to_email: str, otp: str) -> bool:
     html_body = f"""<!doctype html>
     <html lang="en">
       <body style="margin:0;padding:32px 12px;background:#f3f6fb;font-family:Arial,Helvetica,sans-serif;color:#172033;">
-        <div style="display:none;max-height:0;overflow:hidden;opacity:0;">Your SocialDesk verification code expires in 10 minutes.</div>
+        <div style="display:none;max-height:0;overflow:hidden;opacity:0;">Your SocialDesk verification code expires in 5 minutes.</div>
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e5eaf2;border-radius:16px;">
           <tr><td style="padding:26px 32px;border-bottom:1px solid #edf0f5;">
             <table role="presentation" cellspacing="0" cellpadding="0"><tr>
@@ -161,7 +161,7 @@ def send_onboarding_otp_email(to_email: str, otp: str) -> bool:
             <div style="padding:18px;border:1px solid #dbe5f2;border-radius:10px;background:#f7f9fc;text-align:center;">
               <div style="font-family:Consolas,monospace;font-size:30px;font-weight:bold;letter-spacing:8px;color:#172033;">{escape_html(otp)}</div>
             </div>
-            <p style="margin:18px 0 0;text-align:center;font-size:14px;color:#536176;">This code expires in <strong style="color:#172033;">10 minutes</strong>.</p>
+            <p style="margin:18px 0 0;text-align:center;font-size:14px;color:#536176;">This code expires in <strong style="color:#172033;">5 minutes</strong>.</p>
             <p style="margin:24px 0 0;text-align:center;"><a href="{platform_url}" style="display:inline-block;padding:13px 22px;border-radius:8px;background:#2563eb;color:#ffffff;text-decoration:none;font-size:15px;font-weight:bold;">Continue to SocialDesk</a></p>
             <p style="margin:10px 0 0;text-align:center;font-size:12px;color:#7a8799;">Or copy this link: <a href="{platform_url}" style="color:#2563eb;word-break:break-all;">{escape_html(FRONTEND_URL)}</a></p>
             <p style="margin:22px 0 0;padding-top:16px;border-top:1px solid #edf0f5;font-size:12px;line-height:1.6;color:#7a8799;">If you didn’t request this code, you can safely ignore this email. Never share your verification code with anyone.</p>

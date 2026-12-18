@@ -72,6 +72,7 @@ class User(Base):
     password_reset_approval_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     password_reset_approval_admin_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    temporary_password_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     onboarding_otp_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     onboarding_otp_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     onboarding_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)

@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from sqlalchemy import func, select
 
 from app.db.models import PostTemplate, ScheduledPost, SocialAccount, User, UserProfile
@@ -150,6 +152,10 @@ def get_admins_overview():
                 User.address,
                 User.created_at,
                 User.profile_image,
+                User.is_active,
+                User.must_change_password,
+                User.onboarding_token_hash.is_not(None),
+                User.onboarding_token_expires_at,
             )
             .where(User.role == "admin", User.deleted_at.is_(None))
             .order_by(User.created_at.desc())
@@ -184,6 +190,11 @@ def get_admins_overview():
                 "address": row[4],
                 "created_at": row[5],
                 "profile_image": row[6],
+                "is_active": row[7],
+                "must_change_password": row[8],
+                "onboarding_otp_verified": bool(
+                    row[9] and row[10] and row[10] > datetime.now(timezone.utc)
+                ),
                 "user_count": user_count,
                 "total_posts": total_posts,
                 "social_accounts": social_accounts,
