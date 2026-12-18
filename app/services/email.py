@@ -105,6 +105,7 @@ def send_password_reset_approval_email(
 
 def send_onboarding_credentials_email(to_email: str, temporary_password: str) -> bool:
     platform_url = escape_html(FRONTEND_URL, quote=True)
+    account_email = escape_html(to_email)
     html_body = f"""<!doctype html>
     <html lang="en">
       <body style="margin:0;padding:32px 12px;background:#f3f6fb;font-family:Arial,Helvetica,sans-serif;color:#172033;">
@@ -120,6 +121,10 @@ def send_onboarding_credentials_email(to_email: str, temporary_password: str) ->
             <div style="display:inline-block;padding:6px 10px;border-radius:20px;background:#eaf4ff;color:#2463a8;font-size:12px;font-weight:bold;">ACCOUNT READY</div>
             <h1 style="margin:16px 0 10px;font-size:26px;line-height:1.25;color:#172033;">Welcome to SocialDesk</h1>
             <p style="margin:0 0 22px;font-size:15px;line-height:1.6;color:#536176;">Your account is ready. Use this temporary password to sign in for the first time:</p>
+            <div style="margin-bottom:12px;padding:14px 18px;border:1px solid #dbe5f2;border-radius:10px;background:#f7f9fc;">
+              <div style="margin-bottom:6px;font-size:12px;font-weight:bold;letter-spacing:.5px;color:#68758a;text-transform:uppercase;">Email address</div>
+              <div style="font-size:16px;font-weight:bold;line-height:1.5;overflow-wrap:anywhere;color:#172033;">{account_email}</div>
+            </div>
             <div style="padding:16px 18px;border:1px solid #dbe5f2;border-radius:10px;background:#f7f9fc;">
               <div style="margin-bottom:7px;font-size:12px;font-weight:bold;letter-spacing:.5px;color:#68758a;text-transform:uppercase;">Temporary password</div>
               <div style="font-family:Consolas,monospace;font-size:18px;font-weight:bold;line-height:1.5;overflow-wrap:anywhere;color:#172033;">{escape_html(temporary_password)}</div>

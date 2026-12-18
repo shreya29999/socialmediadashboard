@@ -269,12 +269,10 @@ def delete_managed_account(actor_user_id: int, target_user_id: int):
         result = {"id": target.id, "email": target.email, "role": target.role}
         if target.id == actor.id:
             return None
-        target.deleted_at = datetime.now(timezone.utc)
-        target.is_active = False
-        target.auth_version += 1
-        target.password_reset_token_hash = None
-        target.password_reset_expires_at = None
+        # Preserve assigned accounts while removing the admin they reference.
+        db.execute(update(User).where(User.admin_id == target.id).values(admin_id=None))
         _add_account_audit(db, actor, target, f"{target.role.upper()}_DELETED", target.role, None)
+        db.delete(target)
         db.commit()
         return result
 

@@ -216,8 +216,7 @@ def test_delete_endpoint_returns_not_found_for_missing_or_deleted_account(monkey
     assert exc.value.status_code == 404
 
 
-def test_delete_repository_soft_deletes_and_commits_without_unlinking_users(monkeypatch):
-    from datetime import datetime
+def test_delete_repository_permanently_deletes_and_commits(monkeypatch):
     from types import SimpleNamespace
 
     from app.repositories import user_repository
@@ -229,7 +228,7 @@ def test_delete_repository_soft_deletes_and_commits_without_unlinking_users(monk
     )
     actor = SimpleNamespace(id=1, email="root@example.com", role="superadmin",
                             deleted_at=None, is_active=True)
-    state = {"committed": False, "updated_relationships": False}
+    state = {"committed": False, "deleted": None, "statements": []}
 
     class Result:
         def scalar_one_or_none(self):
@@ -246,10 +245,14 @@ def test_delete_repository_soft_deletes_and_commits_without_unlinking_users(monk
             return actor if user_id == 1 else None
 
         def execute(self, _statement):
+            state["statements"].append(str(_statement))
             return Result()
 
         def add(self, _record):
             pass
+
+        def delete(self, record):
+            state["deleted"] = record
 
         def commit(self):
             state["committed"] = True
@@ -258,13 +261,9 @@ def test_delete_repository_soft_deletes_and_commits_without_unlinking_users(monk
     deleted = user_repository.delete_managed_account(1, 42)
 
     assert deleted == {"id": 42, "email": "admin@example.com", "role": "admin"}
-    assert target.deleted_at is not None
-    assert target.is_active is False
-    assert target.auth_version == 4
-    assert target.password_reset_token_hash is None
-    assert target.password_reset_expires_at is None
+    assert state["deleted"] is target
     assert state["committed"] is True
-    assert state["updated_relationships"] is False
+    assert any("UPDATE users SET admin_id" in statement for statement in state["statements"])
 
 
 def test_delete_repository_rejects_unauthorized_actor(monkeypatch):
