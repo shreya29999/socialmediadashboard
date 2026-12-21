@@ -9,6 +9,7 @@ from app.core.utils import create_access_token, hash_password
 from app.services.onboarding import create_managed_account
 from app.repositories.admin_repository import get_admin_overview_detail, get_admins_overview
 from app.repositories.post_repository import get_all_posts_for_superadmin
+from app.repositories.social_account_repository import list_social_accounts_for_superadmin
 from app.repositories.user_repository import (
     create_user,
     delete_managed_account,
@@ -31,6 +32,29 @@ router = APIRouter(
     prefix="/superadmin",
     tags=["SuperAdmin"],
 )
+
+
+@router.get("/social-accounts")
+def superadmin_get_social_accounts(
+    page: int = Query(1, ge=1),
+    limit: int = Query(10, ge=1, le=100),
+    search: Optional[str] = None,
+    platform: Optional[str] = None,
+    organization_id: Optional[int] = Query(None, ge=1),
+    user_id: Optional[int] = Query(None, ge=1),
+    brand_id: Optional[int] = Query(None, ge=1),
+    status: Optional[str] = None,
+    current_user: dict = Depends(get_current_superadmin),
+):
+    """List connected accounts across organizations without credential data."""
+    if status and status.lower() != "connected":
+        raise HTTPException(status_code=400, detail="status must be connected")
+    accounts, total = list_social_accounts_for_superadmin(
+        page=page, limit=limit, search=search, platform=platform,
+        organization_id=organization_id, user_id=user_id,
+        brand_id=brand_id, status=status,
+    )
+    return {"social_accounts": accounts, "total": total, "page": page, "limit": limit}
 
 
 @router.post("/admins")

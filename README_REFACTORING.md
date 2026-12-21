@@ -103,6 +103,32 @@ The refactor keeps the existing route paths, including:
 - `/superadmin/*`
 - `/notifications/*`
 
+### Superadmin connected accounts
+
+`GET /superadmin/social-accounts` lists connected social accounts across organizations. It requires an active superadmin session. Query parameters are `page` (default 1), `limit` (default 10, maximum 100), `search`, `platform`, `organization_id`, `user_id`, `brand_id`, and `status` (`connected`). Results include account/owner/brand/organization identifiers and names, the platform account ID, and `connected_at`. The current schema does not store social connection status or an account `updated_at`; rows therefore report `status: "connected"` and `updated_at: null`. Credential fields are never returned.
+
+Example response:
+
+```json
+{
+  "social_accounts": [{
+    "id": 41,
+    "platform": "linkedin",
+    "account_name": "Acme LinkedIn",
+    "platform_account_id": "urn:li:person:abc123",
+    "status": "connected",
+    "user": {"id": 12, "name": "Alex User", "email": "alex@example.com"},
+    "brand": {"id": 7, "name": "Acme"},
+    "organization": {"id": 3, "name": "Acme Admin"},
+    "connected_at": "2026-12-21T10:00:00Z",
+    "updated_at": null
+  }],
+  "total": 1,
+  "page": 1,
+  "limit": 10
+}
+```
+
 The `/posts/upcoming` route is registered before `/posts/{post_id}` so the static
 `upcoming` route is not captured by the dynamic post ID route.
 

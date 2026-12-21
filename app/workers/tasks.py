@@ -571,7 +571,11 @@ def publish_post_task(self, post_id: int):
                     raise Exception(f"Unknown platform: {platform}")
 
                 if result["success"]:
-                    update_target_status(target["id"], "posted")
+                    update_target_status(
+                        target["id"],
+                        "posted",
+                        published_url=result.get("published_url"),
+                    )
                     success_platforms.append(platform)
                     logger.info("Posted to %s using account %s", platform, account_id)
                 else:
@@ -1097,7 +1101,15 @@ def _publish_to_linkedin(post: dict, access_token: str, account_id: int) -> dict
                 timeout=30.0,
             )
             if response.status_code == 201:
-                return {"success": True, "post_id": response.headers.get("x-restli-id")}
+                post_id = response.headers.get("x-restli-id")
+                return {
+                    "success": True,
+                    "post_id": post_id,
+                    "published_url": (
+                        f"https://www.linkedin.com/feed/update/{post_id}"
+                        if post_id else None
+                    ),
+                }
 
             logger.error(
                 "LinkedIn video post failed | status=%s | response=%s",
@@ -1176,7 +1188,14 @@ def _publish_to_linkedin(post: dict, access_token: str, account_id: int) -> dict
         if response.status_code == 201:
             post_id = response.headers.get("x-restli-id")
             logger.info("LinkedIn post published successfully | post_id=%s", post_id)
-            return {"success": True, "post_id": post_id}
+            return {
+                "success": True,
+                "post_id": post_id,
+                "published_url": (
+                    f"https://www.linkedin.com/feed/update/{post_id}"
+                    if post_id else None
+                ),
+            }
 
         logger.error(
             "LinkedIn Posts API failed | status=%s | response=%s",

@@ -284,6 +284,16 @@ def get_post_by_id(post_id: int):
             "media_url": template.media_url,
             "platforms": template.platforms,
             "timezone": template.timezone,
+            "targets": [
+                {
+                    "platform": target.platform,
+                    "status": target.status,
+                    "published_url": target.published_url,
+                }
+                for target in db.execute(
+                    select(PostTarget).where(PostTarget.scheduled_post_id == post.id)
+                ).scalars().all()
+            ],
         }
 
 

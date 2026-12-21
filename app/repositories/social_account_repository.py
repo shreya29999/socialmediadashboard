@@ -1,7 +1,92 @@
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
-from app.db.models import SocialAccount
+from app.db.models import Brand, SocialAccount, User
 from app.db.session import SessionLocal
+
+
+def list_social_accounts_for_superadmin(
+    page: int = 1,
+    limit: int = 10,
+    search: str | None = None,
+    platform: str | None = None,
+    organization_id: int | None = None,
+    user_id: int | None = None,
+    brand_id: int | None = None,
+    status: str | None = None,
+):
+    """Return paginated account ownership metadata, never credential fields."""
+    with SessionLocal() as db:
+        query = (
+            select(
+                SocialAccount.id.label("id"),
+                SocialAccount.platform.label("platform"),
+                SocialAccount.account_name.label("account_name"),
+                SocialAccount.page_id.label("platform_account_id"),
+                SocialAccount.created_at.label("connected_at"),
+                User.id.label("user_id"),
+                User.personal_name.label("user_name"),
+                User.email.label("user_email"),
+                Brand.id.label("brand_id"),
+                Brand.name.label("brand_name"),
+                User.admin_id.label("organization_id"),
+                User.org_name.label("organization_name"),
+            )
+            .join(User, User.id == SocialAccount.user_id)
+            .outerjoin(Brand, Brand.id == SocialAccount.brand_id)
+            .where(User.role != "superadmin", User.deleted_at.is_(None))
+        )
+        if platform:
+            query = query.where(SocialAccount.platform == platform)
+        if organization_id is not None:
+            query = query.where(User.admin_id == organization_id)
+        if user_id is not None:
+            query = query.where(User.id == user_id)
+        if brand_id is not None:
+            query = query.where(SocialAccount.brand_id == brand_id)
+        if status and status.lower() != "connected":
+            return [], 0
+        if search:
+            pattern = f"%{search.strip()}%"
+            query = query.where(or_(
+                SocialAccount.platform.ilike(pattern),
+                SocialAccount.account_name.ilike(pattern),
+                SocialAccount.page_id.ilike(pattern),
+                User.personal_name.ilike(pattern),
+                User.email.ilike(pattern),
+                Brand.name.ilike(pattern),
+                User.org_name.ilike(pattern),
+            ))
+        total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+        rows = db.execute(
+            query.order_by(SocialAccount.created_at.desc(), SocialAccount.id.desc())
+            .offset((page - 1) * limit).limit(limit)
+        ).all()
+        admins = {}
+        admin_ids = {row.organization_id for row in rows if row.organization_id is not None}
+        if admin_ids:
+            admins = {
+                row.id: {"id": row.id, "name": row.personal_name or row.org_name}
+                for row in db.execute(
+                    select(User.id, User.personal_name, User.org_name)
+                    .where(User.id.in_(admin_ids), User.role == "admin")
+                ).all()
+            }
+        accounts = []
+        for row in rows:
+            admin = admins.get(row.organization_id)
+            accounts.append({
+                "id": row.id,
+                "platform": row.platform,
+                "account_name": row.account_name,
+                "platform_account_id": row.platform_account_id,
+                "status": "connected",
+                "user": {"id": row.user_id, "name": row.user_name, "email": row.user_email},
+                "brand": {"id": row.brand_id, "name": row.brand_name} if row.brand_id is not None else None,
+                "organization": {"id": admin["id"], "name": admin["name"]} if admin else None,
+                "connected_at": row.connected_at,
+                "updated_at": None,
+            })
+        return accounts, total
 
 
 # ---------------------------------------------------------------------------

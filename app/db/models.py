@@ -327,6 +327,7 @@ class PostTarget(Base):
     status: Mapped[str] = mapped_column(String(50), default="pending")
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     posted_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    published_url: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class UserProfile(Base):

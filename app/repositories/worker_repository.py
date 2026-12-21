@@ -66,6 +66,7 @@ def _target_dict(target):
         "status": target.status,
         "error_message": target.error_message,
         "posted_at": target.posted_at,
+        "published_url": getattr(target, "published_url", None),
     }
 
 
@@ -373,6 +374,7 @@ def update_target_status(
     target_id: int,
     status: str,
     error_message: str | None = None,
+    published_url: str | None = None,
 ):
     with SessionLocal() as db:
         stmt = (
@@ -383,6 +385,7 @@ def update_target_status(
             .values(
                 status=status,
                 error_message=error_message,
+                published_url=published_url,
                 posted_at=(
                     datetime.now(timezone.utc)
                     if status == "posted"
