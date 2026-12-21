@@ -46,6 +46,7 @@ from app.services.email import (
     send_admin_approval_email,
     send_hr_decision_notify_email,
 )
+from app.services.superadmin_approval import email_superadmin_post_approval
 from app.core.utils import (
     generate_confirmation_token,
     hash_token,
@@ -223,11 +224,20 @@ def send_confirmation_task():
             if post["confirmation_sent_at"]:
                 continue
             owner = get_user_by_id(post["user_id"])
-            # Admins can schedule their own posts without routing them through
-            # another approval stage. Mark them approved so the normal due-post
-            # publisher can pick them up at the scheduled time.
-            if owner and owner.get("role") in ("admin", "superadmin"):
+            # Superadmins retain direct approval. Admins can bypass review only
+            # when the superadmin has explicitly granted that permission.
+            if owner and (owner.get("role") == "superadmin" or (
+                owner.get("role") == "admin" and owner.get("can_self_approve_posts", False)
+            )):
                 approve_post(post["id"])
+                continue
+            if owner and owner.get("role") == "admin":
+                create_approval_stage(post["id"])
+                update_post_status(post["id"], "awaiting_admin_approval")
+                mark_confirmation_sent(post["id"])
+                if not email_superadmin_post_approval(post["id"]):
+                    logger.error("Could not email superadmin approval request for post %s", post["id"])
+                logger.info("Admin post %s is awaiting superadmin approval", post["id"])
                 continue
             raw_token = generate_confirmation_token()
             hashed = hash_token(raw_token)

@@ -8,6 +8,11 @@ class CreateAdminRequest(BaseModel):
     personal_name: str
     org_name     : str
     address      : Optional[str] = None
+    can_self_approve_posts: bool = False
+
+
+class AdminPostApprovalPermissionUpdate(BaseModel):
+    can_self_approve_posts: bool
 
 
 class AccountStatusUpdate(BaseModel):

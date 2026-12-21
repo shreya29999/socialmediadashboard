@@ -10,21 +10,26 @@ from app.services.onboarding import create_managed_account
 from app.repositories.admin_repository import get_admin_overview_detail, get_admins_overview
 from app.repositories.post_repository import get_all_posts_for_superadmin
 from app.repositories.social_account_repository import list_social_accounts_for_superadmin
+from app.repositories.approval_repository import superadmin_final_approve, superadmin_final_reject, get_posts_awaiting_admin_approval
+from app.repositories.post_repository import get_post_by_id
+from app.workers.tasks import publish_due_posts_task
 from app.repositories.user_repository import (
     create_user,
     delete_managed_account,
     get_superadmin,
     get_user_by_email,
+    get_user_by_id,
     get_managed_account,
     list_managed_accounts,
     set_account_active,
     set_account_role,
 )
-from app.schemas.auth import RegisterRequest
+from app.schemas.auth import DashboardRejectRequest, RegisterRequest
 from app.schemas.superadmin import (
     AccountRoleUpdate,
     AccountStatusUpdate,
     CreateAdminRequest,
+    AdminPostApprovalPermissionUpdate,
 )
 
 
@@ -92,6 +97,7 @@ def create_admin_account(
             personal_name=personal_name,
             org_name=org_name,
             address=req.address,
+            can_self_approve_posts=req.can_self_approve_posts,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
@@ -103,6 +109,7 @@ def create_admin_account(
         "personal_name": user["personal_name"],
         "invite_code": req.invite_code,
         "org_name": user["org_name"],
+        "can_self_approve_posts": user["can_self_approve_posts"],
     }
 
 
@@ -253,6 +260,23 @@ def superadmin_set_user_role(
     return result
 
 
+@router.patch("/admins/{admin_id}/self-approval")
+def superadmin_set_admin_self_approval(
+    admin_id: int,
+    req: AdminPostApprovalPermissionUpdate,
+    current_user: dict = Depends(get_current_superadmin),
+):
+    from app.db.models import User
+    from app.db.session import SessionLocal
+    with SessionLocal() as db:
+        admin = db.get(User, admin_id)
+        if not admin or admin.role != "admin" or admin.deleted_at is not None:
+            raise HTTPException(status_code=404, detail="Admin account not found")
+        admin.can_self_approve_posts = req.can_self_approve_posts
+        db.commit()
+        return {"admin_id": admin.id, "can_self_approve_posts": admin.can_self_approve_posts}
+
+
 @router.delete("/users/{user_id}")
 def superadmin_delete_user(
     user_id: str,
@@ -290,3 +314,41 @@ def superadmin_get_all_posts(
         "posts": posts,
         "total": len(posts) if posts else 0,
     }
+
+
+@router.get("/posts/pending-approval")
+def superadmin_pending_admin_posts(current_user: dict = Depends(get_current_superadmin)):
+    posts = get_posts_awaiting_admin_approval()
+    posts = [post for post in posts if (get_user_by_id(post["user_id"]) or {}).get("role") == "admin"]
+    return {"pending": posts, "count": len(posts)}
+
+
+@router.post("/posts/{post_id}/approve")
+def superadmin_approve_admin_post(post_id: int, current_user: dict = Depends(get_current_superadmin)):
+    post = get_post_by_id(post_id)
+    owner = get_user_by_id(post["user_id"]) if post else None
+    if not post or not owner or owner.get("role") != "admin":
+        raise HTTPException(status_code=404, detail="Admin post not found")
+    if post["status"] != "awaiting_admin_approval":
+        raise HTTPException(status_code=400, detail=f"Post status is: {post['status']}")
+    superadmin_final_approve(post_id)
+    try:
+        publish_due_posts_task.delay()
+    except Exception:
+        pass
+    return {"post_id": post_id, "status": "approved"}
+
+
+@router.post("/posts/{post_id}/reject")
+def superadmin_reject_admin_post(post_id: int, req: DashboardRejectRequest, current_user: dict = Depends(get_current_superadmin)):
+    post = get_post_by_id(post_id)
+    owner = get_user_by_id(post["user_id"]) if post else None
+    if not post or not owner or owner.get("role") != "admin":
+        raise HTTPException(status_code=404, detail="Admin post not found")
+    reason = req.reason.strip()
+    if not reason:
+        raise HTTPException(status_code=422, detail="A rejection reason is required")
+    if post["status"] != "awaiting_admin_approval":
+        raise HTTPException(status_code=400, detail=f"Post status is: {post['status']}")
+    superadmin_final_reject(post_id, reason)
+    return {"post_id": post_id, "status": "cancelled", "reason": reason}

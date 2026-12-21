@@ -443,6 +443,16 @@ def save_admin_token(post_id: int, token: str):
         return True
 
 
+def mark_superadmin_token_used(post_id: int):
+    with SessionLocal() as db:
+        post = db.get(ScheduledPost, post_id)
+        if not post:
+            return False
+        post.superadmin_token_used = True
+        db.commit()
+        return True
+
+
 def get_post_by_token(token: str):
     with SessionLocal() as db:
         stmt = (

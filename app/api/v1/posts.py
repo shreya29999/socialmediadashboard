@@ -31,7 +31,7 @@ from app.core.utils import (
     format_schedule_for_email,
     utc_datetime_to_isoformat,
 )
-from app.repositories.approval_repository import create_approval_stage
+from app.repositories.approval_repository import create_approval_stage, update_admin_approval
 from app.repositories.notification_repository import create_notification
 from app.repositories.post_repository import (
     approve_post,
@@ -49,6 +49,7 @@ from app.repositories.post_repository import (
     update_post_template,
 )
 from app.repositories.user_repository import get_user_by_id
+from app.services.superadmin_approval import email_superadmin_post_approval
 
 from app.repositories.brand_repository import get_brand_by_id
 from app.repositories.social_account_repository import (
@@ -85,6 +86,21 @@ def _ensure_manual_publish_allowed(post: dict):
                 "at their scheduled time."
             ),
         )
+
+
+def _queue_admin_post_for_superadmin(post: dict) -> None:
+    """Route an admin's direct publish request to the superadmin review queue."""
+    scheduled_at = datetime.now(timezone.utc)
+    update_post(
+        post["id"],
+        scheduled_at=schedule_datetime_to_utc_naive(scheduled_at),
+        status="awaiting_admin_approval",
+        clear_confirmation=True,
+    )
+    create_approval_stage(post["id"])
+    update_admin_approval(post["id"], "pending")
+    if not email_superadmin_post_approval(post["id"]):
+        logger.error("Could not email superadmin approval request for post %s", post["id"])
 
 
 # @router.post("/posts/")
@@ -876,6 +892,18 @@ def publish_now(
             detail="Post is currently being published",
         )
 
+    if (
+        owner
+        and owner.get("role") == "admin"
+        and not owner.get("can_self_approve_posts", False)
+    ):
+        _queue_admin_post_for_superadmin(post)
+        return {
+            "message": f"Post {post_id} submitted for superadmin approval",
+            "post_id": post_id,
+            "status": "awaiting_admin_approval",
+        }
+
     # Direct publish is not a scheduled-time request, so the lead-time rule does not apply.
     approve_post(post_id)
     publish_post_task.delay(post_id)
@@ -952,6 +980,15 @@ def retry_post(
         )
 
     _ensure_manual_publish_allowed(post)
+
+    owner = get_user_by_id(post["user_id"])
+    if owner and owner.get("role") == "admin" and not owner.get("can_self_approve_posts", False):
+        _queue_admin_post_for_superadmin(post)
+        return {
+            "message": f"Post {post_id} submitted for superadmin approval",
+            "post_id": post_id,
+            "status": "awaiting_admin_approval",
+        }
 
     approve_post(post_id)
     publish_post_task.delay(post_id)

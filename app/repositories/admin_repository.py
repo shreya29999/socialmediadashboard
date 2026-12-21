@@ -153,6 +153,7 @@ def get_admins_overview():
                 User.is_active,
                 User.must_change_password,
                 User.onboarding_token_hash.is_not(None),
+                User.can_self_approve_posts,
             )
             .where(User.role == "admin", User.deleted_at.is_(None))
             .order_by(User.created_at.desc())
@@ -190,6 +191,7 @@ def get_admins_overview():
                 "is_active": row[7],
                 "must_change_password": row[8],
                 "onboarding_otp_verified": bool(row[9]),
+                "can_self_approve_posts": row[10],
                 "user_count": user_count,
                 "total_posts": total_posts,
                 "social_accounts": social_accounts,
@@ -200,7 +202,7 @@ def get_admins_overview():
 def get_admin_overview_detail(admin_id: int):
     with SessionLocal() as db:
         admin = db.execute(
-            select(User.id, User.email, User.personal_name, User.org_name, User.address, User.created_at)
+            select(User.id, User.email, User.personal_name, User.org_name, User.address, User.created_at, User.can_self_approve_posts)
             .where(User.id == admin_id, User.role == "admin", User.deleted_at.is_(None))
         ).first()
         if not admin:
@@ -240,6 +242,7 @@ def get_admin_overview_detail(admin_id: int):
                 "org_name": admin[3] or admin[1],
                 "address": admin[4],
                 "created_at": admin[5],
+                "can_self_approve_posts": admin[6],
             },
             "user_count": user_count,
             "total_posts": total_posts,

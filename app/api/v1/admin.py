@@ -24,6 +24,7 @@ from app.repositories.approval_repository import (
 from app.repositories.category_repository import (
     approve_category_request,
     approve_category_request_by_token,
+    create_profile_category,
     get_category_request_by_review_token,
     get_pending_category_requests,
     reject_category_request,
@@ -37,7 +38,7 @@ from app.repositories.user_repository import (
 
 from app.schemas.admin import CreateManagedUserRequest
 from app.schemas.auth import DashboardRejectRequest
-from app.schemas.categories import ProfileCategoryRequestReject
+from app.schemas.categories import ProfileCategoryRequestCreate, ProfileCategoryRequestReject
 from app.services.email import send_profile_category_decision_email
 from app.core.utils import hash_token
 from app.workers.tasks import publish_due_posts_task
@@ -58,6 +59,32 @@ def _require_regular_admin(current_user: dict) -> dict:
             detail="Only an assigned admin can review category requests.",
         )
     return actor
+
+
+@router.post("/categories", status_code=201)
+def admin_create_profile_category(
+    req: ProfileCategoryRequestCreate,
+    current_user: dict = Depends(get_current_admin),
+):
+    actor = _require_regular_admin(current_user)
+    name = " ".join(req.name.split())
+    if not name:
+        raise HTTPException(status_code=422, detail="Category name cannot be empty.")
+
+    parent_name = " ".join(req.parent_category_name.split()) if req.parent_category_name else None
+    if req.request_type == "subcategory" and req.parent_category_id is None and not parent_name:
+        raise HTTPException(status_code=422, detail="Choose a parent category for a subcategory.")
+    if req.request_type == "category" and (req.parent_category_id is not None or parent_name):
+        raise HTTPException(status_code=422, detail="A top-level category cannot have a parent.")
+
+    try:
+        category = create_profile_category(
+            actor["id"], req.category_type, name,
+            req.parent_category_id, parent_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"message": "Category created.", "category": category}
 
 
 @router.get("/category-requests/pending")

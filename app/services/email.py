@@ -466,6 +466,41 @@ def send_admin_approval_email(
     )
 
 
+def send_superadmin_approval_email(
+    to_email: str,
+    post_content: str,
+    platforms: list,
+    scheduled_at: str,
+    approve_url: str,
+    reject_url: str,
+    user_email: str,
+    post_url: str = "",
+    title: str | None = None,
+):
+    safe_title = escape_html(" ".join((title or "").split()) or "Admin post approval required")
+    safe_user_email = escape_html(user_email)
+    safe_platforms = escape_html(_format_platforms(platforms))
+    safe_scheduled_at = escape_html(scheduled_at)
+    safe_content = escape_html(post_content or "")
+    body = f"""
+    <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto">
+      <h2>Admin post requires your approval</h2>
+      <p><strong>{safe_title}</strong></p>
+      <p>Submitted by <strong>{safe_user_email}</strong>.</p>
+      <p>{safe_content[:4000]}</p>
+      <p><strong>Scheduled:</strong> {safe_scheduled_at}<br>
+         <strong>Platforms:</strong> {safe_platforms}</p>
+      <p>
+        <a href="{escape_html(approve_url, quote=True)}" style="background:#15803d;color:white;padding:10px 18px;text-decoration:none;border-radius:6px;margin-right:10px">Approve post</a>
+        <a href="{escape_html(reject_url, quote=True)}" style="background:#b91c1c;color:white;padding:10px 18px;text-decoration:none;border-radius:6px">Reject post</a>
+      </p>
+      {f'<p><a href="{escape_html(post_url, quote=True)}">Review post in dashboard</a></p>' if post_url else ''}
+      <p>This approval link can be used once.</p>
+    </div>
+    """
+    return send_email(to_email, f"Admin post approval required: {safe_title}", body)
+
+
 
 def send_hr_decision_notify_email(
     to_email: str,

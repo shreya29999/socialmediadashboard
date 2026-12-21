@@ -197,6 +197,38 @@ def admin_final_approve(post_id: int):
         return {"id": post_id, "status": "approved"}
 
 
+def superadmin_final_approve(post_id: int):
+    with SessionLocal() as db:
+        stage = db.execute(
+            select(PostApprovalStage).where(PostApprovalStage.scheduled_post_id == post_id)
+        ).scalar_one_or_none()
+        if stage:
+            stage.superadmin_status = "approved"
+            stage.superadmin_approved_at = datetime.now(timezone.utc)
+        post = db.get(ScheduledPost, post_id)
+        if post:
+            post.status = "approved"
+            post.approved_at = datetime.now(timezone.utc)
+        db.commit()
+        return {"id": post_id, "status": "approved"}
+
+
+def superadmin_final_reject(post_id: int, reason: str | None = None):
+    with SessionLocal() as db:
+        stage = db.execute(
+            select(PostApprovalStage).where(PostApprovalStage.scheduled_post_id == post_id)
+        ).scalar_one_or_none()
+        if stage:
+            stage.superadmin_status = "rejected"
+            stage.superadmin_rejection_reason = reason
+        post = db.get(ScheduledPost, post_id)
+        if post:
+            post.status = "cancelled"
+            post.rejection_reason = reason
+        db.commit()
+        return {"id": post_id, "status": "cancelled"}
+
+
 def admin_final_reject(post_id: int, reason: str | None = None):
     with SessionLocal() as db:
         stage = db.execute(

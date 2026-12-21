@@ -111,6 +111,61 @@ def create_category_request(
         return _request_dict(request, parent_name=parent.name if parent else None)
 
 
+def create_profile_category(
+    owner_user_id: int,
+    category_type: str,
+    name: str,
+    parent_category_id: int | None = None,
+    parent_category_name: str | None = None,
+) -> dict:
+    """Create a category directly for an admin, without a review request."""
+    clean_name = " ".join(name.split())
+    normalized_name = clean_name.casefold()
+    with SessionLocal() as db:
+        parent = None
+        if parent_category_id is not None:
+            parent = db.get(ProfileCategory, parent_category_id)
+            if (
+                not parent
+                or not parent.is_active
+                or parent.owner_user_id != owner_user_id
+                or parent.category_type != category_type
+                or parent.parent_category_id is not None
+            ):
+                raise ValueError("Choose an active top-level category you own.")
+            parent_category_name = parent.name
+        elif parent_category_name:
+            parent_category_name = " ".join(parent_category_name.split())
+
+        existing = db.execute(
+            select(ProfileCategory).where(
+                ProfileCategory.owner_user_id == owner_user_id,
+                ProfileCategory.category_type == category_type,
+                ProfileCategory.normalized_name == normalized_name,
+            )
+        ).scalar_one_or_none()
+        if existing:
+            raise ValueError("This category already exists in your list.")
+
+        category = ProfileCategory(
+            owner_user_id=owner_user_id,
+            category_type=category_type,
+            name=clean_name,
+            normalized_name=normalized_name,
+            parent_category_id=parent_category_id,
+            parent_category_name=parent_category_name,
+            is_active=True,
+        )
+        db.add(category)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise ValueError("This category already exists in your list.")
+        db.refresh(category)
+        return _category_dict(category, parent.name if parent else None)
+
+
 def get_category_request_by_review_token(token_hash: str) -> dict | None:
     parent = aliased(ProfileCategory)
     with SessionLocal() as db:

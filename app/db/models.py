@@ -56,6 +56,7 @@ class User(Base):
     timezone: Mapped[str] = mapped_column(String(100), default="UTC")
     role: Mapped[str] = mapped_column(String(20), default="user")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    can_self_approve_posts: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     auth_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     admin_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)

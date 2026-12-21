@@ -65,6 +65,7 @@ def create_user(
     timezone: str = "UTC",
     must_change_password: bool = False,
     temporary_password_expires_at: datetime | None = None,
+    can_self_approve_posts: bool = False,
 ):
     with SessionLocal() as db:
         if role == "superadmin":
@@ -78,6 +79,7 @@ def create_user(
             email=email.strip().lower(),
             password_hash=password_hash,
             role=role,
+            can_self_approve_posts=can_self_approve_posts if role == "admin" else False,
             admin_id=admin_id,
             invite_code=invite_code,
             timezone=timezone,
@@ -111,6 +113,7 @@ def create_user(
             "id": user.id,
             "email": user.email,
             "role": user.role,
+            "can_self_approve_posts": user.can_self_approve_posts,
             "admin_id": user.admin_id,
             "invite_code": user.invite_code,
             "timezone": user.timezone,
@@ -140,6 +143,7 @@ def get_user_by_email(email: str):
             "timezone": user.timezone,
             "role": user.role,
             "admin_id": user.admin_id,
+            "can_self_approve_posts": user.can_self_approve_posts,
             "invite_code": user.invite_code,
             "last_login_at": user.last_login_at,
             "created_at": user.created_at,
@@ -166,6 +170,7 @@ def get_user_by_id(user_id: int):
             "timezone": user.timezone,
             "role": user.role,
             "admin_id": user.admin_id,
+            "can_self_approve_posts": user.can_self_approve_posts,
             "invite_code": user.invite_code,
             "last_login_at": user.last_login_at,
             "created_at": user.created_at,
@@ -328,6 +333,7 @@ def list_managed_accounts(page: int = 1, limit: int = 10, role: str | None = Non
             result.append({
                 "id": user.id, "email": user.email, "role": user.role,
                 "is_active": user.is_active, "admin_id": user.admin_id,
+                "can_self_approve_posts": user.can_self_approve_posts,
                 "org_name": user.org_name, "address": user.address,
                 "personal_name": user.personal_name,
                 "profile_image": user.profile_image,
@@ -364,6 +370,7 @@ def get_managed_account(user_id: int):
         admins_by_id, brands_by_user = _managed_account_relationships(db, [user])
         return {"id": user.id, "email": user.email, "role": user.role,
                 "is_active": user.is_active, "admin_id": user.admin_id,
+                "can_self_approve_posts": user.can_self_approve_posts,
                 "org_name": user.org_name, "address": user.address,
                 "personal_name": user.personal_name,
                 "profile_image": user.profile_image,
