@@ -146,7 +146,7 @@ def send_onboarding_otp_email(to_email: str, otp: str) -> bool:
     html_body = f"""<!doctype html>
     <html lang="en">
       <body style="margin:0;padding:32px 12px;background:#f3f6fb;font-family:Arial,Helvetica,sans-serif;color:#172033;">
-        <div style="display:none;max-height:0;overflow:hidden;opacity:0;">Your SocialDesk verification code expires in 5 minutes.</div>
+        <div style="display:none;max-height:0;overflow:hidden;opacity:0;">Your SocialDesk verification code expires in 2 minutes.</div>
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e5eaf2;border-radius:16px;">
           <tr><td style="padding:26px 32px;border-bottom:1px solid #edf0f5;">
             <table role="presentation" cellspacing="0" cellpadding="0"><tr>
@@ -161,7 +161,7 @@ def send_onboarding_otp_email(to_email: str, otp: str) -> bool:
             <div style="padding:18px;border:1px solid #dbe5f2;border-radius:10px;background:#f7f9fc;text-align:center;">
               <div style="font-family:Consolas,monospace;font-size:30px;font-weight:bold;letter-spacing:8px;color:#172033;">{escape_html(otp)}</div>
             </div>
-            <p style="margin:18px 0 0;text-align:center;font-size:14px;color:#536176;">This code expires in <strong style="color:#172033;">5 minutes</strong>.</p>
+            <p style="margin:18px 0 0;text-align:center;font-size:14px;color:#536176;">This code expires in <strong style="color:#172033;">2 minutes</strong>.</p>
             <p style="margin:24px 0 0;text-align:center;"><a href="{platform_url}" style="display:inline-block;padding:13px 22px;border-radius:8px;background:#2563eb;color:#ffffff;text-decoration:none;font-size:15px;font-weight:bold;">Continue to SocialDesk</a></p>
             <p style="margin:10px 0 0;text-align:center;font-size:12px;color:#7a8799;">Or copy this link: <a href="{platform_url}" style="color:#2563eb;word-break:break-all;">{escape_html(FRONTEND_URL)}</a></p>
             <p style="margin:22px 0 0;padding-top:16px;border-top:1px solid #edf0f5;font-size:12px;line-height:1.6;color:#7a8799;">If you didn’t request this code, you can safely ignore this email. Never share your verification code with anyone.</p>
