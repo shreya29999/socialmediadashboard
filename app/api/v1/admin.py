@@ -11,6 +11,7 @@ from app.api.dependencies import (
 )
 from app.core.helpers import normalize_email
 from app.services.onboarding import create_managed_account
+from app.services.activity_log import record_activity
 
 from app.repositories.admin_repository import (
     get_all_users,
@@ -84,6 +85,9 @@ def admin_create_profile_category(
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    record_activity("category.created_by_admin", "category", actor=current_user,
+                    entity_id=category.get("id") if isinstance(category, dict) else None,
+                    details={"category_type": req.category_type, "name": name})
     return {"message": "Category created.", "category": category}
 
 
@@ -121,6 +125,9 @@ def admin_approve_category_request(
         approved=True,
     ):
         logger.warning("Category approval email delivery failed | category_id=%s", result["id"])
+    record_activity("category_request.approved", "category_request", actor=current_user,
+                    subject_user_id=result["owner_user_id"], entity_id=request_id,
+                    details={"category_name": result["name"]})
     return {"message": "Category request approved.", "category": result}
 
 
@@ -149,6 +156,9 @@ def admin_reject_category_request(
         rejection_reason=result.get("rejection_reason"),
     ):
         logger.warning("Category rejection email delivery failed | request_id=%s", request_id)
+    record_activity("category_request.rejected", "category_request", actor=current_user,
+                    subject_user_id=result["user_id"], entity_id=request_id,
+                    details={"category_name": result["name"], "reason": result.get("rejection_reason")})
     return {"message": "Category request rejected.", "request": result}
 
 
@@ -335,6 +345,10 @@ def admin_create_user(
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
+    record_activity("user.created_by_admin", "user", actor=current_user,
+                    subject_user_id=user["id"], subject_email=user["email"],
+                    entity_id=user["id"], details={"role": "user", "admin_id": actor["id"]})
+
     return {
         "message": "User created successfully ✅",
         "user_id": user["id"],
@@ -416,6 +430,9 @@ def admin_approve_dashboard(
         )
 
     admin_final_approve(post_id)
+    record_activity("post.approved", "post", actor=current_user,
+                    subject_user_id=post["user_id"], post_id=post_id, entity_id=post_id,
+                    details={"reviewer_role": "admin"})
 
     # Run the normal due-post selector immediately after approval. It will
     # publish this post if its scheduled time has arrived; future posts remain
@@ -466,6 +483,9 @@ def admin_reject_dashboard(
         post_id,
         reason,
     )
+    record_activity("post.rejected", "post", actor=current_user,
+                    subject_user_id=post["user_id"], post_id=post_id, entity_id=post_id,
+                    details={"reviewer_role": "admin", "reason": reason})
 
     return {
         "message": f"Post {post_id} rejected ❌",

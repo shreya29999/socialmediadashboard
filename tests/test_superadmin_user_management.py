@@ -89,6 +89,45 @@ def test_superadmin_user_detail_returns_relationship_details_and_legacy_fields(m
     assert unnamed_response["org_name"] is None
 
 
+def test_superadmin_reassign_user_returns_transfer(monkeypatch):
+    from app.api.v1 import superadmin
+    from app.schemas.superadmin import UserReassignmentRequest
+
+    monkeypatch.setattr(superadmin, "reassign_user", lambda actor, user, admin: {
+        "user_id": user, "previous_admin_id": 8, "new_admin_id": admin,
+    })
+    result = superadmin.superadmin_reassign_user(
+        "45", UserReassignmentRequest(new_admin_id=12), {"user_id": 1}
+    )
+    assert result == {"success": True, "message": "User reassigned successfully.",
+                      "data": {"user_id": 45, "previous_admin_id": 8, "new_admin_id": 12}}
+
+
+@pytest.mark.parametrize("error,status", [
+    ("user_not_found", 404), ("admin_not_found", 404), ("admin_inactive", 409),
+    ("same_admin", 400), ("organization_mismatch", 403), ("unauthorized", 403),
+])
+def test_superadmin_reassignment_errors_are_mapped(monkeypatch, error, status):
+    from app.api.v1 import superadmin
+    from app.schemas.superadmin import UserReassignmentRequest
+
+    monkeypatch.setattr(superadmin, "reassign_user", lambda *_args: {"error": error})
+    with pytest.raises(HTTPException) as exc:
+        superadmin.superadmin_reassign_user(
+            "45", UserReassignmentRequest(new_admin_id=12), {"user_id": 1}
+        )
+    assert exc.value.status_code == status
+
+
+def test_reassignment_options_not_found(monkeypatch):
+    from app.api.v1 import superadmin
+
+    monkeypatch.setattr(superadmin, "get_user_reassignment_options", lambda _user_id: None)
+    with pytest.raises(HTTPException) as exc:
+        superadmin.superadmin_user_reassignment_options("45", {"user_id": 1})
+    assert exc.value.status_code == 404
+
+
 def test_managed_account_relationship_lookup_maps_admin_and_all_brands():
     from types import SimpleNamespace
 

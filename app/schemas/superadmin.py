@@ -23,3 +23,16 @@ class AccountStatusUpdate(BaseModel):
 class AccountRoleUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: Literal["USER", "ADMIN", "user", "admin"]
+
+
+class UserReassignmentRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+    new_admin_id: int = Field(alias="new_admin_id", gt=0)
+
+
+class AdminDowngradeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    strategy: Literal["manual", "automatic", "temporary"]
+    assignments: dict[int, int] | None = None
+    approved_admin_id: int | None = Field(default=None, gt=0)
+    successor_admin_id: int | None = Field(default=None, gt=0)

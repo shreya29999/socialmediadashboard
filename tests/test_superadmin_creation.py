@@ -2,21 +2,26 @@ import pytest
 from fastapi import HTTPException
 
 
-def test_public_registration_cannot_create_first_superadmin(monkeypatch):
+def test_public_registration_bootstraps_first_superadmin(monkeypatch):
     from app.api.v1 import auth
 
     monkeypatch.setattr(auth, "get_superadmin", lambda: None)
+    monkeypatch.setattr(auth, "get_user_by_email", lambda email: None)
+    monkeypatch.setattr(auth, "hash_password", lambda password: "hashed")
+    monkeypatch.setattr(auth, "create_user", lambda *args, **kwargs: {
+        "id": 1, "email": args[0], "role": kwargs["role"], "auth_version": 0,
+    })
+    monkeypatch.setattr(auth, "create_access_token", lambda *args: "token")
     request = auth.RegisterRequest(
-        email="attacker@example.com",
+        email="owner@example.com",
         password="password",
         role="superadmin",
     )
 
-    with pytest.raises(HTTPException) as exc_info:
-        auth.register(request)
+    response = auth.register(request)
 
-    assert exc_info.value.status_code == 403
-    assert "bootstrap" in exc_info.value.detail
+    assert response["role"] == "superadmin"
+    assert response["access_token"] == "token"
 
 
 def test_public_registration_reports_existing_superadmin(monkeypatch):

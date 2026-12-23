@@ -23,6 +23,7 @@ import cloudinary
 import cloudinary.uploader
 from app.core.config import configure_cloudinary
 from app.schemas.users import UserProfileRequest
+from app.services.activity_log import record_activity
 
 logger = logging.getLogger(__name__)
 CATEGORY_REQUEST_REVIEW_EXPIRES_HOURS = 168
@@ -101,6 +102,8 @@ async def upload_profile_logo(
             footer_position_y=None,
             overlay_color=None,
         )
+        record_activity("profile.logo_updated", "profile", actor=current_user,
+                        subject_user_id=current_user["user_id"])
 
         return {
             "success": True,
@@ -178,6 +181,9 @@ async def upload_profile_footer(
                 detail="User profile not found.",
             )
 
+        record_activity("profile.footer_updated", "profile", actor=current_user,
+                        subject_user_id=current_user["user_id"])
+
         return {
             "success": True,
             "message": "Footer uploaded successfully.",
@@ -246,6 +252,12 @@ def save_user_profile(
 
         overlay_color=req.overlay_color,
     )
+
+    record_activity("profile.settings_updated", "profile", actor=current_user,
+                    subject_user_id=current_user["user_id"],
+                    details={"fields": ["persona", "industry", "brand_name", "tone",
+                    "audience", "country_code", "language", "posts_per_week",
+                    "branding_settings"]})
 
     return {"message": "Profile saved ✅"}
 

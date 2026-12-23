@@ -47,6 +47,7 @@ from app.services.email import (
     send_hr_decision_notify_email,
 )
 from app.services.superadmin_approval import email_superadmin_post_approval
+from app.services.activity_log import record_activity
 from app.core.utils import (
     generate_confirmation_token,
     hash_token,
@@ -195,6 +196,13 @@ def generate_post_task(
                 brand_id=brand_id,
             )
         )
+
+        if result.get("post_id"):
+            record_activity("post.ai_generated", "post", actor={"user_id": user_id},
+                            subject_user_id=user_id, brand_id=brand_id,
+                            post_id=result["post_id"], entity_id=result["post_id"],
+                            details={"status": result.get("status", "draft"),
+                                     "platforms": platforms or []})
 
         logger.info(
             "Async post generation completed | user_id=%s | post_id=%s",
@@ -630,6 +638,10 @@ def publish_post_task(self, post_id: int):
 
         if success_platforms and not failed_platforms:
             update_post_status(post_id, "posted")
+            record_activity("post.published", "post", subject_user_id=post["user_id"],
+                            brand_id=post.get("brand_id"), brand_name=post.get("brand_name"),
+                            post_id=post_id, entity_id=post_id,
+                            details={"platforms": success_platforms, "status": "posted"})
             send_success_email(
                 to_email=user["email"],
                 post_content=post["content_text"],
@@ -652,6 +664,11 @@ def publish_post_task(self, post_id: int):
 
         elif success_platforms and failed_platforms:
             update_post_status(post_id, "posted")
+            record_activity("post.partially_published", "post", subject_user_id=post["user_id"],
+                            brand_id=post.get("brand_id"), brand_name=post.get("brand_name"),
+                            post_id=post_id, entity_id=post_id,
+                            details={"published_platforms": success_platforms,
+                                     "failed_platforms": failed_platforms, "status": "posted"})
             send_success_email(
                 to_email=user["email"],
                 post_content=post["content_text"],
@@ -678,6 +695,10 @@ def publish_post_task(self, post_id: int):
 
         else:
             update_post_status(post_id, "failed")
+            record_activity("post.publish_failed", "post", subject_user_id=post["user_id"],
+                            brand_id=post.get("brand_id"), brand_name=post.get("brand_name"),
+                            post_id=post_id, entity_id=post_id,
+                            details={"failed_platforms": failed_platforms, "status": "failed"})
             send_failure_email(
                 to_email=user["email"],
                 post_content=post["content_text"],
@@ -1316,6 +1337,11 @@ def generate_ai_posts_task(user_id: int):
                 )
                 if not post:
                     continue
+                record_activity("post.ai_generated", "post", actor={"user_id": user_id},
+                                subject_user_id=user_id, post_id=post["id"], entity_id=post["id"],
+                                details={"status": post.get("status", "scheduled"),
+                                         "trigger_type": post_data.get("trigger_type"),
+                                         "platforms": post_data.get("platforms", [])})
                 created_count += 1
                 logger.info(
                     "AI post created (id: %s) | %s: %s | platforms: %s",

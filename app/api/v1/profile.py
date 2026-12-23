@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from app.api.dependencies import get_current_user
 from app.core.config import configure_cloudinary
 from app.repositories.user_repository import replace_profile_image
+from app.services.activity_log import record_activity
 
 
 router = APIRouter(prefix="/api/profile", tags=["Profile"])
@@ -101,6 +102,9 @@ async def upload_profile_picture(
         except Exception:
             # The new profile image is already committed; cleanup can be retried separately.
             pass
+
+    record_activity("profile.picture_updated", "profile", actor=current_user,
+                    subject_user_id=user_id)
 
     return {
         "success": True,
