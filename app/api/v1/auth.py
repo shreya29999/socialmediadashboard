@@ -112,16 +112,7 @@ def _parse_oauth_state(state: str) -> tuple[int, int | None]:
 @router.post("/register")
 def register(req: RegisterRequest):
     if req.role == "superadmin":
-        if get_superadmin():
-            raise HTTPException(
-                status_code=400,
-                detail="SuperAdmin already exists",
-            )
-
-        raise HTTPException(
-            status_code=403,
-            detail="SuperAdmin accounts must be created through the bootstrap endpoint",
-        )
+        return bootstrap_superadmin(req)
 
     email = normalize_email(req.email)
 
@@ -171,6 +162,39 @@ def register(req: RegisterRequest):
         "role": user["role"],
         "admin_id": admin_id,
         "assigned_admin": bool(admin_id),
+    }
+
+
+@router.post("/bootstrap")
+def bootstrap_superadmin(req: RegisterRequest):
+    """Create the platform's first SuperAdmin account."""
+    if get_superadmin():
+        raise HTTPException(
+            status_code=400,
+            detail="SuperAdmin already exists",
+        )
+
+    email = normalize_email(req.email)
+    if get_user_by_email(email):
+        raise HTTPException(status_code=400, detail="Email already registered")
+
+    user = create_user(
+        email,
+        hash_password(req.password),
+        role="superadmin",
+        timezone=req.timezone or "UTC",
+    )
+    token = create_access_token(
+        user["id"],
+        user["email"],
+        user.get("auth_version", 0),
+    )
+    return {
+        "message": "SuperAdmin created successfully",
+        "access_token": token,
+        "user_id": user["id"],
+        "email": user["email"],
+        "role": "superadmin",
     }
 
 

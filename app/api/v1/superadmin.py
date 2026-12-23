@@ -23,6 +23,12 @@ from app.repositories.user_repository import (
     list_managed_accounts,
     set_account_active,
     set_account_role,
+    get_user_reassignment_options,
+    reassign_user,
+    recommend_admin_for_downgrade,
+    downgrade_admin_with_reassignment,
+    list_temporary_assignments,
+    get_user_assignment_history,
 )
 from app.schemas.auth import DashboardRejectRequest, RegisterRequest
 from app.schemas.superadmin import (
@@ -30,6 +36,8 @@ from app.schemas.superadmin import (
     AccountStatusUpdate,
     CreateAdminRequest,
     AdminPostApprovalPermissionUpdate,
+    UserReassignmentRequest,
+    AdminDowngradeRequest,
 )
 
 
@@ -227,6 +235,38 @@ def superadmin_get_user_detail(
     return user
 
 
+@router.get("/users/{user_id}/reassignment-options")
+def superadmin_user_reassignment_options(
+    user_id: str,
+    current_user: dict = Depends(get_current_superadmin),
+):
+    options = get_user_reassignment_options(_parse_user_id(user_id))
+    if not options:
+        raise HTTPException(status_code=404, detail="User account not found")
+    return options
+
+
+@router.put("/users/{user_id}/reassign")
+def superadmin_reassign_user(
+    user_id: str,
+    req: UserReassignmentRequest,
+    current_user: dict = Depends(get_current_superadmin),
+):
+    result = reassign_user(current_user["user_id"], _parse_user_id(user_id), req.new_admin_id)
+    errors = {
+        "unauthorized": (403, "SuperAdmin access required"),
+        "user_not_found": (404, "User account not found"),
+        "admin_not_found": (404, "Destination Admin not found"),
+        "admin_inactive": (409, "Destination Admin is inactive"),
+        "same_admin": (400, "User is already assigned to this Admin"),
+        "organization_mismatch": (403, "Cross-organization reassignment is not allowed"),
+    }
+    if "error" in result:
+        status_code, detail = errors[result["error"]]
+        raise HTTPException(status_code=status_code, detail=detail)
+    return {"success": True, "message": "User reassigned successfully.", "data": result}
+
+
 @router.patch("/users/{user_id}/status")
 def superadmin_set_user_status(
     user_id: str,
@@ -255,9 +295,53 @@ def superadmin_set_user_role(
     if target["role"] == requested_role:
         raise HTTPException(status_code=400, detail="Account already has this role")
     result = set_account_role(current_user["user_id"], parsed_user_id, requested_role)
+    if result and result.get("error") == "users_need_reassignment":
+        raise HTTPException(status_code=409, detail="Reassign all managed users before downgrading this Admin")
     if not result:
         raise HTTPException(status_code=404, detail="User or Admin account not found")
     return result
+
+
+@router.get("/admins/{admin_id}/downgrade-recommendation")
+def superadmin_downgrade_recommendation(admin_id: int, current_user: dict = Depends(get_current_superadmin)):
+    result = recommend_admin_for_downgrade(admin_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Admin account not found")
+    return result
+
+
+@router.post("/admins/{admin_id}/downgrade")
+def superadmin_downgrade_admin(admin_id: int, req: AdminDowngradeRequest,
+                               current_user: dict = Depends(get_current_superadmin)):
+    result = downgrade_admin_with_reassignment(current_user["user_id"], admin_id, req.strategy,
+        req.assignments, req.approved_admin_id, req.successor_admin_id)
+    errors = {
+        "unauthorized": (403, "SuperAdmin access required"), "admin_not_found": (404, "Admin account not found"),
+        "no_eligible_admin": (409, "No eligible Admin is available; choose temporary assignment"),
+        "stale_recommendation": (409, "Recommendation changed; review and approve the new recommendation"),
+        "incomplete_assignments": (400, "Assignments must cover every user currently assigned to this Admin"),
+        "invalid_destination": (409, "Destination must be active and eligible"),
+        "organization_mismatch": (403, "Cross-organization reassignment is not allowed"),
+        "invalid_strategy": (400, "Invalid reassignment strategy"),
+        "successor_required": (400, "Choose an Admin to manage the former Admin account"),
+    }
+    if "error" in result:
+        status_code, detail = errors[result["error"]]
+        raise HTTPException(status_code=status_code, detail=detail)
+    return {"success": True, "data": result}
+
+
+@router.get("/temporary-assignments")
+def superadmin_temporary_assignments(current_user: dict = Depends(get_current_superadmin)):
+    return {"users": list_temporary_assignments()}
+
+
+@router.get("/users/{user_id}/assignment-history")
+def superadmin_user_assignment_history(user_id: str, current_user: dict = Depends(get_current_superadmin)):
+    history = get_user_assignment_history(_parse_user_id(user_id))
+    if history is None:
+        raise HTTPException(status_code=404, detail="User account not found")
+    return {"user_id": int(user_id), "history": history}
 
 
 @router.patch("/admins/{admin_id}/self-approval")

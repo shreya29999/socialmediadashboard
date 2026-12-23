@@ -256,6 +256,8 @@ def set_account_role(actor_user_id: int, target_user_id: int, role: str):
             return {"id": target.id, "email": target.email, "role": target.role, "is_active": target.is_active}
         if not ((previous, role) in {("user", "admin"), ("admin", "user")}):
             return None
+        if previous == "admin":
+            return {"error": "users_need_reassignment"}
         if role == "admin":
             target.admin_id = None
         elif previous == "admin":
@@ -284,6 +286,189 @@ def delete_managed_account(actor_user_id: int, target_user_id: int):
         db.delete(target)
         db.commit()
         return result
+
+
+def get_user_reassignment_options(target_user_id: int):
+    """Return a user and active admins within that user's current organization."""
+    with SessionLocal() as db:
+        target = db.get(User, target_user_id)
+        if not target or target.deleted_at is not None or target.role != "user":
+            return None
+        current_admin = db.get(User, target.admin_id) if target.admin_id else None
+        organization = current_admin.org_name if current_admin else target.org_name
+        admins = db.execute(
+            select(User).where(
+                User.role == "admin", User.is_active.is_(True),
+                User.deleted_at.is_(None), User.org_name == organization,
+            ).order_by(User.org_name, User.email)
+        ).scalars().all() if organization is not None else []
+        return {
+            "user": {"id": target.id, "email": target.email, "role": target.role,
+                     "is_active": target.is_active, "org_name": target.org_name},
+            "current_admin": ({"id": current_admin.id, "email": current_admin.email,
+                               "org_name": current_admin.org_name, "is_active": current_admin.is_active}
+                              if current_admin else None),
+            "eligible_admins": [{"id": admin.id, "email": admin.email,
+                                 "personal_name": admin.personal_name, "org_name": admin.org_name,
+                                 "is_active": admin.is_active} for admin in admins
+                                if admin.id != target.admin_id],
+        }
+
+
+def reassign_user(actor_user_id: int, target_user_id: int, new_admin_id: int):
+    """Atomically change only the user's admin ownership and audit the transfer."""
+    with SessionLocal() as db:
+        try:
+            actor = db.execute(select(User).where(User.id == actor_user_id).with_for_update()).scalar_one_or_none()
+            target = db.execute(select(User).where(User.id == target_user_id).with_for_update()).scalar_one_or_none()
+            destination = db.execute(select(User).where(User.id == new_admin_id).with_for_update()).scalar_one_or_none()
+            if not actor or actor.role != "superadmin" or actor.deleted_at is not None or not actor.is_active:
+                return {"error": "unauthorized"}
+            if not target or target.deleted_at is not None or target.role != "user":
+                return {"error": "user_not_found"}
+            if not destination or destination.deleted_at is not None or destination.role != "admin":
+                return {"error": "admin_not_found"}
+            if not destination.is_active:
+                return {"error": "admin_inactive"}
+            if target.admin_id == destination.id:
+                return {"error": "same_admin"}
+            source = db.get(User, target.admin_id) if target.admin_id else None
+            organization = source.org_name if source and source.role == "admin" else target.org_name
+            if organization is None or destination.org_name != organization:
+                return {"error": "organization_mismatch"}
+            previous_admin_id = target.admin_id
+            target.admin_id = destination.id
+            action = "USER_TEMPORARY_ASSIGNMENT_COMPLETED" if source and source.role == "superadmin" else "USER_REASSIGNED_MANUAL"
+            _add_account_audit(db, actor, target, action, str(previous_admin_id) if previous_admin_id is not None else None, str(destination.id))
+            db.commit()
+            return {"user_id": target.id, "previous_admin_id": previous_admin_id, "new_admin_id": destination.id}
+        except Exception:
+            db.rollback()
+            raise
+
+
+def recommend_admin_for_downgrade(source_admin_id: int):
+    """Return eligible same-organization admins ordered by current user count."""
+    with SessionLocal() as db:
+        source = db.get(User, source_admin_id)
+        if not source or source.role != "admin" or source.deleted_at is not None:
+            return None
+        result = []
+        for admin in db.execute(select(User).where(
+            User.role == "admin", User.is_active.is_(True), User.deleted_at.is_(None),
+            User.id != source_admin_id, User.org_name == source.org_name
+        ).order_by(User.id)).scalars():
+            count = db.scalar(select(func.count(User.id)).where(
+                User.admin_id == admin.id, User.deleted_at.is_(None), User.role == "user"
+            )) or 0
+            result.append({"id": admin.id, "name": admin.personal_name or admin.org_name,
+                           "assigned_user_count": count})
+        result.sort(key=lambda item: (item["assigned_user_count"], item["id"]))
+        return {"source_admin_id": source_admin_id, "eligible_admins": result,
+                "recommended_admin": result[0] if result else None}
+
+
+def list_temporary_assignments():
+    with SessionLocal() as db:
+        superadmin = db.execute(select(User).where(User.role == "superadmin", User.deleted_at.is_(None))).scalar_one_or_none()
+        if not superadmin:
+            return []
+        users = db.execute(select(User).where(User.admin_id == superadmin.id, User.role == "user",
+            User.deleted_at.is_(None)).order_by(User.id)).scalars().all()
+        return [{"id": user.id, "email": user.email, "role": user.role,
+                 "temporary_admin_id": superadmin.id} for user in users]
+
+
+def get_user_assignment_history(user_id: int):
+    with SessionLocal() as db:
+        if not db.get(User, user_id):
+            return None
+        rows = db.execute(select(AccountManagementAuditLog).where(
+            AccountManagementAuditLog.target_user_id == user_id,
+            AccountManagementAuditLog.action.in_(("USER_REASSIGNED", "USER_REASSIGNED_MANUAL",
+                "USER_REASSIGNED_AUTOMATIC", "USER_REASSIGNED_TEMPORARY",
+                "USER_TEMPORARY_ASSIGNMENT_COMPLETED"))
+        ).order_by(AccountManagementAuditLog.created_at, AccountManagementAuditLog.id)).scalars().all()
+        return [{"user_id": row.target_user_id, "previous_admin_id": row.old_value,
+                 "new_admin_id": row.new_value, "method": row.action,
+                 "performed_by": row.actor_user_id, "performed_at": row.created_at}
+                for row in rows]
+
+
+def downgrade_admin_with_reassignment(actor_id: int, source_id: int, strategy: str,
+                                      assignments: dict[int, int] | None = None,
+                                      approved_admin_id: int | None = None,
+                                      successor_admin_id: int | None = None):
+    """Reassign every managed user and downgrade the source in one transaction."""
+    with SessionLocal() as db:
+        try:
+            actor = db.execute(select(User).where(User.id == actor_id).with_for_update()).scalar_one_or_none()
+            source = db.execute(select(User).where(User.id == source_id).with_for_update()).scalar_one_or_none()
+            if not actor or actor.role != "superadmin" or not actor.is_active or actor.deleted_at is not None:
+                return {"error": "unauthorized"}
+            if not source or source.role != "admin" or source.deleted_at is not None:
+                return {"error": "admin_not_found"}
+            users = db.execute(select(User).where(User.admin_id == source_id, User.role == "user",
+                User.deleted_at.is_(None)).with_for_update()).scalars().all()
+            if strategy == "automatic":
+                candidates = []
+                for admin in db.execute(select(User).where(User.role == "admin", User.id != source_id,
+                    User.is_active.is_(True), User.deleted_at.is_(None), User.org_name == source.org_name)
+                    .order_by(User.id).with_for_update()).scalars():
+                    count = db.scalar(select(func.count(User.id)).where(User.admin_id == admin.id,
+                        User.deleted_at.is_(None), User.role == "user")) or 0
+                    candidates.append((count, admin.id))
+                if not candidates:
+                    return {"error": "no_eligible_admin"}
+                recommended = min(candidates)[1]
+                if approved_admin_id != recommended:
+                    return {"error": "stale_recommendation", "recommended_admin_id": recommended}
+                mapping = {user.id: recommended for user in users}
+            elif strategy == "manual":
+                mapping = assignments or {}
+                if set(mapping) != {user.id for user in users}:
+                    return {"error": "incomplete_assignments"}
+            elif strategy == "temporary":
+                mapping = {user.id: actor_id for user in users}
+            else:
+                return {"error": "invalid_strategy"}
+            destinations = {}
+            if strategy == "automatic":
+                successor_admin_id = approved_admin_id
+            elif strategy == "temporary":
+                successor_admin_id = actor_id
+            if successor_admin_id is None:
+                return {"error": "successor_required"}
+            mapping[source_id] = successor_admin_id
+            for dest_id in set(mapping.values()):
+                if dest_id == source_id:
+                    return {"error": "invalid_destination"}
+                dest = db.execute(select(User).where(User.id == dest_id).with_for_update()).scalar_one_or_none()
+                if not dest or dest.deleted_at is not None or not dest.is_active or dest.role not in {"admin", "superadmin"}:
+                    return {"error": "invalid_destination"}
+                if dest.role == "admin" and dest.org_name != source.org_name:
+                    return {"error": "organization_mismatch"}
+                if dest.role == "superadmin" and strategy != "temporary":
+                    return {"error": "invalid_destination"}
+                destinations[dest_id] = dest
+            for user in users:
+                destination = destinations[mapping[user.id]]
+                previous_id = user.admin_id
+                user.admin_id = destination.id
+                method = "TEMPORARY" if destination.role == "superadmin" else strategy.upper()
+                _add_account_audit(db, actor, user, "USER_REASSIGNED_" + method,
+                                   str(previous_id), str(destination.id))
+            source.admin_id = successor_admin_id
+            source.role = "user"
+            source.can_self_approve_posts = False
+            source.auth_version += 1
+            _add_account_audit(db, actor, source, "ADMIN_DOWNGRADED", "admin", "user")
+            db.commit()
+            return {"source_admin_id": source_id, "role": "user", "reassigned_count": len(users),
+                    "strategy": strategy}
+        except Exception:
+            db.rollback()
+            raise
 
 
 def list_managed_accounts(page: int = 1, limit: int = 10, role: str | None = None,
