@@ -8,6 +8,7 @@ from app.repositories.social_account_repository import (
 from app.repositories.brand_repository import get_brand_by_id
 from app.api.dependencies import get_current_user
 from app.repositories.social_account_repository import get_social_account
+from app.services.activity_log import record_activity
 
 router = APIRouter(prefix="/platforms", tags=["Social Accounts"])
 
@@ -26,6 +27,11 @@ def disconnect_platform_account(
             status_code=404,
             detail="Social account not found",
         )
+
+    record_activity("social_account.disconnected", "social_account", actor=current_user,
+                    subject_user_id=current_user["user_id"], brand_id=account.get("brand_id"),
+                    entity_id=account["id"], details={"platform": account["platform"],
+                    "account_name": account.get("account_name")})
 
     platform_name = {
         "facebook": "Facebook",

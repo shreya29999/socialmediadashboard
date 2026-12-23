@@ -266,6 +266,33 @@ class UserBrand(Base):
     )
 
 
+class ActivityLog(Base):
+    __tablename__ = "activity_logs"
+    __table_args__ = (
+        Index("ix_activity_logs_created_at", "created_at"),
+        Index("ix_activity_logs_actor_user_id", "actor_user_id"),
+        Index("ix_activity_logs_subject_user_id", "subject_user_id"),
+        Index("ix_activity_logs_brand_id", "brand_id"),
+        Index("ix_activity_logs_post_id", "post_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    actor_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    actor_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    actor_role: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    subject_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    subject_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    brand_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    brand_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    post_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    action: Mapped[str] = mapped_column(String(100), nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    entity_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    details: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utc_now, nullable=False)
+
+
 class PostTemplate(Base):
     __tablename__ = "post_templates"
 

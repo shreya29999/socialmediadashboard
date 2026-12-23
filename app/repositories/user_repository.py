@@ -1115,6 +1115,15 @@ def reset_user_password(token_hash: str, password_hash: str) -> bool:
         return updated_user_id is not None
 
 
+def get_password_reset_target(token_hash: str) -> dict | None:
+    with SessionLocal() as db:
+        user = db.execute(select(User).where(
+            User.password_reset_token_hash == token_hash,
+            User.password_reset_expires_at > datetime.now(timezone.utc),
+        )).scalar_one_or_none()
+        return {"id": user.id, "email": user.email, "role": user.role} if user else None
+
+
 def save_onboarding_otp(user_id: int, otp_hash: str, expires_at: datetime) -> bool:
     with SessionLocal() as db:
         result = db.execute(update(User).where(User.id == user_id).values(

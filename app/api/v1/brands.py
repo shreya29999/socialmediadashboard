@@ -5,6 +5,7 @@ from app.repositories.brand_repository import (
     get_brand_by_id,
     set_default_brand,
     delete_brand,
+    update_brand,
 )
 from app.api.dependencies import get_current_user
 from app.infrastructure.response_cache import (
@@ -13,7 +14,8 @@ from app.infrastructure.response_cache import (
     make_cache_key,
     set_cached_response,
 )
-from app.schemas.brands import BrandCreate, BrandResponse
+from app.schemas.brands import BrandCreate, BrandResponse, BrandUpdate
+from app.services.activity_log import record_activity
 
 
 router = APIRouter(
@@ -47,6 +49,10 @@ def create_new_brand(
             description=req.description,
             logo_url=req.logo_url,
         )
+
+        record_activity("brand.created", "brand", actor=current_user,
+                        brand_id=brand.get("id"), brand_name=brand.get("name"),
+                        entity_id=brand.get("id"))
 
         return brand
 
@@ -98,6 +104,7 @@ def delete_user_brand(
     brand_id: int,
     current_user: dict = Depends(get_current_user),
 ):
+    existing = get_brand_by_id(user_id=current_user["user_id"], brand_id=brand_id)
     result = delete_brand(
         user_id=current_user["user_id"],
         brand_id=brand_id,
@@ -115,10 +122,36 @@ def delete_user_brand(
             detail="Only a brand owner can delete the brand",
         )
 
+    record_activity("brand.deleted", "brand", actor=current_user,
+                    brand_id=brand_id, brand_name=(existing or {}).get("name"), entity_id=brand_id)
+
     return {
         "message": "Brand deleted successfully",
         "brand_id": brand_id,
     }
+
+
+@router.patch("/{brand_id}")
+def update_user_brand(
+    brand_id: int,
+    req: BrandUpdate,
+    current_user: dict = Depends(get_current_user),
+):
+    updates = req.model_dump(exclude_unset=True)
+    if not updates:
+        raise HTTPException(status_code=400, detail="No brand fields to update")
+    if "name" in updates:
+        updates["name"] = updates["name"].strip()
+        if not updates["name"]:
+            raise HTTPException(status_code=400, detail="Brand name is required")
+    previous = get_brand_by_id(user_id=current_user["user_id"], brand_id=brand_id)
+    brand = update_brand(user_id=current_user["user_id"], brand_id=brand_id, **updates)
+    if not brand:
+        raise HTTPException(status_code=404, detail="Brand not found")
+    record_activity("brand.updated", "brand", actor=current_user, brand_id=brand_id,
+                    brand_name=brand.get("name"), entity_id=brand_id,
+                    details={"fields": list(updates), "previous_name": (previous or {}).get("name")})
+    return brand
 
 
 @router.patch("/{brand_id}/set-default")
@@ -138,6 +171,9 @@ def make_default_brand(
             status_code=404,
             detail="Brand not found",
         )
+
+    record_activity("brand.default_changed", "brand", actor=current_user,
+                    brand_id=brand_id, brand_name=brand.get("name"), entity_id=brand_id)
 
     return brand
 

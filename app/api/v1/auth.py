@@ -26,6 +26,7 @@ from app.core.utils import (
     hash_token,
     verify_password,
 )
+from app.services.activity_log import record_activity
 
 from app.repositories.social_account_repository import (
     get_social_account,
@@ -49,6 +50,7 @@ from app.repositories.user_repository import (
     approve_temporary_password_request,
     reject_password_reset_request,
     reset_user_password,
+    get_password_reset_target,
     save_onboarding_otp, save_onboarding_otp_if_resend_allowed,
     verify_onboarding_otp, complete_onboarding_by_token,
 )
@@ -207,6 +209,8 @@ def login(req: LoginRequest):
 
     # 1. Verify credentials first.
     if not user or not verify_password(req.password, user["password_hash"]):
+        record_activity("auth.login_failed", "authentication", actor_email=email,
+                        details={"reason": "invalid_credentials"})
         raise HTTPException(
             status_code=401,
             detail="Invalid email or password",
@@ -214,12 +218,16 @@ def login(req: LoginRequest):
 
     # 2. ⭐ THEN check the role — outside the credentials block, at the same level.
     if user["role"] != req.role:
+        record_activity("auth.login_failed", "authentication", actor_email=email,
+                        actor_role=user.get("role"), details={"reason": "role_mismatch"})
         raise HTTPException(
             status_code=403,
             detail=f"This account is not registered as {req.role}",
         )
 
     if not user.get("is_active", True) or user.get("deleted_at") is not None:
+        record_activity("auth.login_failed", "authentication", actor_email=email,
+                        actor_role=user.get("role"), details={"reason": "inactive_account"})
         raise HTTPException(status_code=403, detail="This account is inactive or unavailable")
 
     if user.get("must_change_password"):
@@ -235,6 +243,8 @@ def login(req: LoginRequest):
                 "email": user["email"], "role": user["role"]}
 
     update_last_login(user["id"])
+    record_activity("auth.login_succeeded", "authentication",
+                    actor={"user_id": user["id"], "email": user["email"], "role": user["role"]})
 
     token = create_access_token(
         user["id"], user["email"], user.get("auth_version", 0)
@@ -301,6 +311,10 @@ def create_onboarding_password(req: CompleteOnboardingRequest):
 @router.post("/forgot-password")
 def forgot_password(req: ForgotPasswordRequest):
     user = get_user_by_email(normalize_email(req.email))
+    record_activity("auth.password_reset_requested", "authentication",
+                    actor_email=normalize_email(req.email),
+                    subject_user_id=user["id"] if user else None,
+                    subject_email=user["email"] if user else None)
     if user:
         if user.get("role") == "superadmin":
             if not BASE_URL:
@@ -663,11 +677,17 @@ def reset_password_page():
 
 @router.post("/reset-password")
 def reset_password(req: ResetPasswordRequest):
-    if not reset_user_password(hash_token(req.token), hash_password(req.new_password)):
+    reset_hash = hash_token(req.token)
+    target = get_password_reset_target(reset_hash)
+    if not reset_user_password(reset_hash, hash_password(req.new_password)):
         raise HTTPException(
             status_code=400,
             detail="This reset link is invalid or has expired. Request a new reset link.",
         )
+
+    if target:
+        record_activity("auth.password_reset_completed", "authentication",
+                        actor={"user_id": target["id"], "email": target["email"], "role": target["role"]})
 
     return {"message": "Password reset successfully. You can now sign in."}
 # ═══════════════════════════════════════════════════════════
@@ -920,6 +940,11 @@ async def facebook_callback(
                     account_name=ig_username,
                 )
 
+    record_activity("social_account.connected", "social_account", actor={"user_id": user_id},
+                    subject_user_id=user_id, brand_id=brand_id,
+                    brand_name=brand.get("name") if brand_id is not None else None,
+                    details={"platform": "facebook", "account_name": page_name,
+                             "instagram_connected": bool(ig_account)})
     return {
         "message": "Facebook connected ✅",
         "page_id": page_id,
@@ -1057,6 +1082,10 @@ async def linkedin_callback(
                 account_email=profile.get("email"),
             )
 
+    record_activity("social_account.connected", "social_account", actor={"user_id": user_id},
+                    subject_user_id=user_id, brand_id=brand_id,
+                    brand_name=brand.get("name") if brand_id is not None else None,
+                    details={"platform": "linkedin", "account_name": profile.get("name")})
     return {
         "message": "LinkedIn connected ✅",
         "user_urn": user_urn,

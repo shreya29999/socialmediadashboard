@@ -63,6 +63,7 @@ from app.schemas.posts import (
     UpdatePostRequest,
 )
 from app.services.email import send_admin_approval_email
+from app.services.activity_log import record_activity
 
 from app.workers.tasks import (
     publish_post_task,
@@ -309,6 +310,13 @@ def create_post(
     # Trigger approval emails immediately after the scheduled posts exist.
     # The periodic task remains as a fallback for posts created elsewhere.
     send_confirmation_task.delay()
+
+    for created in created_posts:
+        record_activity("post.created", "post", actor=current_user,
+                        subject_user_id=user_id, brand_id=req.brand_id,
+                        brand_name=brand.get("name"), post_id=created["post_id"],
+                        entity_id=created["post_id"], details={"template_id": template_id,
+                        "status": "scheduled", "platforms": list(req.platforms)})
 
     # ---------------------------------------------------------
     # 8. Response
@@ -712,6 +720,10 @@ def edit_post(
     if req.scheduled_at is not None:
         send_confirmation_task.delay()
 
+    record_activity("post.updated", "post", actor=current_user,
+                    subject_user_id=post["user_id"], post_id=post_id,
+                    entity_id=post_id, details={"fields": updates})
+
     return {
         "message": f"Post {post_id} updated ✅",
         "post_id": post_id,
@@ -744,6 +756,9 @@ def delete_post(
         )
 
     delete_post_record(post_id)
+    record_activity("post.deleted", "post", actor=current_user,
+                    subject_user_id=post["user_id"], post_id=post_id,
+                    entity_id=post_id, details={"previous_status": post["status"]})
 
     return {
         "message": f"Post {post_id} deleted ✅",
@@ -801,6 +816,9 @@ def submit_draft_for_approval(
         timezone=schedule_timezone,
     )
     send_confirmation_task.delay()
+
+    record_activity("post.submitted_for_approval", "post", actor=current_user,
+                    subject_user_id=post["user_id"], post_id=post_id, entity_id=post_id)
 
     return {
         "message": f"Post {post_id} submitted for approval",
@@ -907,6 +925,9 @@ def publish_now(
     # Direct publish is not a scheduled-time request, so the lead-time rule does not apply.
     approve_post(post_id)
     publish_post_task.delay(post_id)
+    record_activity("post.publish_requested", "post", actor=current_user,
+                    subject_user_id=post["user_id"], post_id=post_id, entity_id=post_id,
+                    details={"mode": "immediate"})
 
     return {
         "message": (
@@ -945,6 +966,8 @@ def skip_post(
         post_id,
         "skipped",
     )
+    record_activity("post.skipped", "post", actor=current_user,
+                    subject_user_id=post["user_id"], post_id=post_id, entity_id=post_id)
 
     return {
         "message": f"Post {post_id} skipped ✅",
@@ -992,6 +1015,8 @@ def retry_post(
 
     approve_post(post_id)
     publish_post_task.delay(post_id)
+    record_activity("post.retry_requested", "post", actor=current_user,
+                    subject_user_id=post["user_id"], post_id=post_id, entity_id=post_id)
 
     return {
         "message": f"Post {post_id} queued for retry ✅",
@@ -1018,6 +1043,8 @@ def pause_automation(
         )
 
     pause_template(template_id)
+    record_activity("automation.paused", "post_template", actor=current_user,
+                    subject_user_id=template["user_id"], entity_id=template_id)
 
     return {
         "message": "Automation paused ⏸️",
@@ -1044,6 +1071,8 @@ def resume_automation(
         )
 
     resume_template(template_id)
+    record_activity("automation.resumed", "post_template", actor=current_user,
+                    subject_user_id=template["user_id"], entity_id=template_id)
 
     return {
         "message": "Automation resumed ▶️",
@@ -1153,6 +1182,10 @@ def repost(
     )
 
     new_post_id = post["id"]
+    record_activity("post.reposted", "post", actor=current_user,
+                    subject_user_id=user_id, post_id=new_post_id, entity_id=new_post_id,
+                    brand_id=original.get("brand_id"),
+                    details={"source_post_id": post_id, "status": "awaiting_admin_approval"})
 
     create_approval_stage(new_post_id)
 

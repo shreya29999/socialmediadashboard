@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -30,6 +31,8 @@ from app.repositories.user_repository import (
     list_temporary_assignments,
     get_user_assignment_history,
 )
+from app.services.activity_log import record_activity
+from app.repositories.activity_repository import list_activity
 from app.schemas.auth import DashboardRejectRequest, RegisterRequest
 from app.schemas.superadmin import (
     AccountRoleUpdate,
@@ -109,6 +112,10 @@ def create_admin_account(
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    record_activity("user.created_by_superadmin", "user", actor=current_user,
+                    subject_user_id=user["id"], subject_email=user["email"],
+                    entity_id=user["id"], details={"role": "admin"})
 
     return {
         "message": "Admin created successfully ✅",
@@ -264,6 +271,9 @@ def superadmin_reassign_user(
     if "error" in result:
         status_code, detail = errors[result["error"]]
         raise HTTPException(status_code=status_code, detail=detail)
+    record_activity("user.reassigned", "user", actor=current_user,
+                    subject_user_id=_parse_user_id(user_id), entity_id=user_id,
+                    details={"new_admin_id": req.new_admin_id})
     return {"success": True, "message": "User reassigned successfully.", "data": result}
 
 
@@ -276,6 +286,8 @@ def superadmin_set_user_status(
     result = set_account_active(current_user["user_id"], _parse_user_id(user_id), req.is_active)
     if not result:
         raise HTTPException(status_code=404, detail="User or Admin account not found")
+    record_activity("user.activated" if req.is_active else "user.deactivated", "user",
+                    actor=current_user, subject_user_id=_parse_user_id(user_id), entity_id=user_id)
     return result
 
 
@@ -299,6 +311,9 @@ def superadmin_set_user_role(
         raise HTTPException(status_code=409, detail="Reassign all managed users before downgrading this Admin")
     if not result:
         raise HTTPException(status_code=404, detail="User or Admin account not found")
+    record_activity("user.role_changed", "user", actor=current_user,
+                    subject_user_id=parsed_user_id, entity_id=parsed_user_id,
+                    details={"new_role": requested_role, "previous_role": target["role"]})
     return result
 
 
@@ -358,6 +373,9 @@ def superadmin_set_admin_self_approval(
             raise HTTPException(status_code=404, detail="Admin account not found")
         admin.can_self_approve_posts = req.can_self_approve_posts
         db.commit()
+        record_activity("admin.self_approval_permission_changed", "user", actor=current_user,
+                        subject_user_id=admin_id, entity_id=admin_id,
+                        details={"can_self_approve_posts": req.can_self_approve_posts})
         return {"admin_id": admin.id, "can_self_approve_posts": admin.can_self_approve_posts}
 
 
@@ -372,6 +390,10 @@ def superadmin_delete_user(
     result = delete_managed_account(current_user["user_id"], parsed_user_id)
     if not result:
         raise HTTPException(status_code=404, detail="User or Admin account not found")
+    record_activity("user.deleted", "user", actor=current_user,
+                    subject_user_id=parsed_user_id,
+                    subject_email=result.get("email") if isinstance(result, dict) else None,
+                    entity_id=parsed_user_id)
     return {"message": "Account deleted", "user": result}
 
 
@@ -400,6 +422,30 @@ def superadmin_get_all_posts(
     }
 
 
+@router.get("/activity")
+def superadmin_get_activity(
+    page: int = Query(1, ge=1),
+    limit: int = Query(50, ge=1, le=200),
+    actor_user_id: Optional[int] = Query(None, ge=1),
+    subject_user_id: Optional[int] = Query(None, ge=1),
+    brand_id: Optional[int] = Query(None, ge=1),
+    post_id: Optional[int] = Query(None, ge=1),
+    action: Optional[str] = None,
+    entity_type: Optional[str] = None,
+    date_from: Optional[datetime] = None,
+    date_to: Optional[datetime] = None,
+    current_user: dict = Depends(get_current_superadmin),
+):
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(status_code=400, detail="date_from must be before date_to")
+    entries, total = list_activity(
+        page=page, limit=limit, actor_user_id=actor_user_id,
+        subject_user_id=subject_user_id, brand_id=brand_id, post_id=post_id,
+        action=action, entity_type=entity_type, date_from=date_from, date_to=date_to,
+    )
+    return {"activity": entries, "total": total, "page": page, "limit": limit}
+
+
 @router.get("/posts/pending-approval")
 def superadmin_pending_admin_posts(current_user: dict = Depends(get_current_superadmin)):
     posts = get_posts_awaiting_admin_approval()
@@ -416,6 +462,9 @@ def superadmin_approve_admin_post(post_id: int, current_user: dict = Depends(get
     if post["status"] != "awaiting_admin_approval":
         raise HTTPException(status_code=400, detail=f"Post status is: {post['status']}")
     superadmin_final_approve(post_id)
+    record_activity("post.approved", "post", actor=current_user,
+                    subject_user_id=post["user_id"], post_id=post_id, entity_id=post_id,
+                    details={"reviewer_role": "superadmin"})
     try:
         publish_due_posts_task.delay()
     except Exception:
@@ -435,4 +484,7 @@ def superadmin_reject_admin_post(post_id: int, req: DashboardRejectRequest, curr
     if post["status"] != "awaiting_admin_approval":
         raise HTTPException(status_code=400, detail=f"Post status is: {post['status']}")
     superadmin_final_reject(post_id, reason)
+    record_activity("post.rejected", "post", actor=current_user,
+                    subject_user_id=post["user_id"], post_id=post_id, entity_id=post_id,
+                    details={"reviewer_role": "superadmin", "reason": reason})
     return {"post_id": post_id, "status": "cancelled", "reason": reason}
