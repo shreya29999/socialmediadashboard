@@ -32,6 +32,7 @@ from app.repositories.user_repository import (
     get_user_assignment_history,
 )
 from app.services.activity_log import record_activity
+from app.services.email import send_admin_reassignment_email
 from app.repositories.activity_repository import list_activity
 from app.schemas.auth import DashboardRejectRequest, RegisterRequest
 from app.schemas.superadmin import (
@@ -271,10 +272,18 @@ def superadmin_reassign_user(
     if "error" in result:
         status_code, detail = errors[result["error"]]
         raise HTTPException(status_code=status_code, detail=detail)
+    if result.get("user_email") and result.get("new_admin"):
+        send_admin_reassignment_email(
+            to_email=result["user_email"],
+            user_name=result.get("user_name"),
+            previous_admin=result.get("previous_admin"),
+            new_admin=result["new_admin"],
+        )
     record_activity("user.reassigned", "user", actor=current_user,
                     subject_user_id=_parse_user_id(user_id), entity_id=user_id,
                     details={"new_admin_id": req.new_admin_id})
-    return {"success": True, "message": "User reassigned successfully.", "data": result}
+    response_data = {key: result[key] for key in ("user_id", "previous_admin_id", "new_admin_id")}
+    return {"success": True, "message": "User reassigned successfully.", "data": response_data}
 
 
 @router.patch("/users/{user_id}/status")
@@ -343,6 +352,13 @@ def superadmin_downgrade_admin(admin_id: int, req: AdminDowngradeRequest,
     if "error" in result:
         status_code, detail = errors[result["error"]]
         raise HTTPException(status_code=status_code, detail=detail)
+    for reassignment in result.get("reassigned_users", []):
+        send_admin_reassignment_email(
+            to_email=reassignment["user_email"],
+            user_name=reassignment.get("user_name"),
+            previous_admin=reassignment.get("previous_admin"),
+            new_admin=reassignment["new_admin"],
+        )
     return {"success": True, "data": result}
 
 

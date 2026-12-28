@@ -52,6 +52,59 @@ def send_email(to_email: str, subject: str, html_body: str):
         return False
 
 
+def send_admin_reassignment_email(
+    to_email: str,
+    user_name: str | None,
+    previous_admin: dict | None,
+    new_admin: dict,
+) -> bool:
+    """Tell a managed user which admin previously managed them and who does now."""
+    def admin_label(admin: dict | None) -> str:
+        if not admin:
+            return "No admin assigned"
+        name = admin.get("name") or admin.get("personal_name")
+        email = admin.get("email") or "Email unavailable"
+        safe_email = escape_html(str(email))
+        if name:
+            return f'<span style="font-weight:600;color:#172033">{escape_html(str(name))}</span><br><span style="font-size:13px;color:#64748b">{safe_email}</span>'
+        return f'<span style="font-weight:600;color:#172033">{safe_email}</span>'
+
+    safe_user = escape_html((user_name or "").strip() or to_email)
+    previous_label = admin_label(previous_admin)
+    new_label = admin_label(new_admin)
+    html_body = f"""
+    <div style="margin:0;padding:32px 16px;background:#f1f5f9;font-family:Arial,Helvetica,sans-serif;color:#172033;">
+      <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;">
+        <div style="padding:24px 32px;background:#1d4ed8;color:#ffffff;">
+          <div style="font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase;opacity:.85;">Social Dashboard</div>
+          <h1 style="margin:8px 0 0;font-size:23px;line-height:1.3;">Your assigned admin has changed</h1>
+        </div>
+        <div style="padding:28px 32px;">
+          <p style="margin:0 0 12px;font-size:16px;">Hello {safe_user},</p>
+          <p style="margin:0 0 22px;color:#475569;line-height:1.6;">The admin responsible for your account has changed. Here are the assignment details:</p>
+          <table role="presentation" style="width:100%;border-collapse:separate;border-spacing:0;border:1px solid #e2e8f0;border-radius:10px;">
+            <tr>
+              <td style="width:38%;padding:15px 16px;border-bottom:1px solid #e2e8f0;background:#f8fafc;color:#475569;font-size:14px;">Previous admin</td>
+              <td style="padding:15px 16px;border-bottom:1px solid #e2e8f0;font-size:14px;line-height:1.5;">{previous_label}</td>
+            </tr>
+            <tr>
+              <td style="padding:15px 16px;background:#eff6ff;color:#1d4ed8;font-size:14px;font-weight:700;">New admin</td>
+              <td style="padding:15px 16px;background:#eff6ff;font-size:14px;line-height:1.5;">{new_label}</td>
+            </tr>
+          </table>
+          <p style="margin:22px 0 0;color:#475569;font-size:14px;line-height:1.6;">Your account and connected social accounts remain available as usual.</p>
+        </div>
+        <div style="padding:16px 32px;border-top:1px solid #e2e8f0;color:#94a3b8;font-size:12px;">This is an automated account update from Social Dashboard.</div>
+      </div>
+    </div>
+    """
+    return send_email(
+        to_email=to_email,
+        subject="Your Social Desk admin has changed",
+        html_body=html_body,
+    )
+
+
 def send_password_reset_email(
     to_email: str,
     reset_url: str,
@@ -103,9 +156,14 @@ def send_password_reset_approval_email(
     )
 
 
-def send_onboarding_credentials_email(to_email: str, temporary_password: str) -> bool:
+def send_onboarding_credentials_email(
+    to_email: str,
+    temporary_password: str,
+    role: str = "user",
+) -> bool:
     platform_url = escape_html(FRONTEND_URL, quote=True)
     account_email = escape_html(to_email)
+    role_label = escape_html(role.replace("_", " ").title())
     html_body = f"""<!doctype html>
     <html lang="en">
       <body style="margin:0;padding:32px 12px;background:#f3f6fb;font-family:Arial,Helvetica,sans-serif;color:#172033;">
@@ -120,6 +178,7 @@ def send_onboarding_credentials_email(to_email: str, temporary_password: str) ->
           <tr><td style="padding:32px;">
             <div style="display:inline-block;padding:6px 10px;border-radius:20px;background:#eaf4ff;color:#2463a8;font-size:12px;font-weight:bold;">TEMPORARY PASSWORD</div>
             <h1 style="margin:16px 0 10px;font-size:26px;line-height:1.25;color:#172033;">Your temporary password</h1>
+            <p style="margin:0 0 22px;font-size:15px;line-height:1.6;color:#536176;">Your SocialDesk account has been created with the position of <strong>{role_label}</strong>.</p>
             <p style="margin:0 0 22px;font-size:15px;line-height:1.6;color:#536176;">Use this temporary password to sign in. It expires in 10 minutes:</p>
             <div style="margin-bottom:12px;padding:14px 18px;border:1px solid #dbe5f2;border-radius:10px;background:#f7f9fc;">
               <div style="margin-bottom:6px;font-size:12px;font-weight:bold;letter-spacing:.5px;color:#68758a;text-transform:uppercase;">Email address</div>

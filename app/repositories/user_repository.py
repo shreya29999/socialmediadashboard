@@ -337,11 +337,20 @@ def reassign_user(actor_user_id: int, target_user_id: int, new_admin_id: int):
             if organization is None or destination.org_name != organization:
                 return {"error": "organization_mismatch"}
             previous_admin_id = target.admin_id
+            previous_admin = ({"id": source.id, "name": source.personal_name,
+                               "email": source.email} if source else None)
+            user_email = target.email
+            user_name = target.personal_name
             target.admin_id = destination.id
             action = "USER_TEMPORARY_ASSIGNMENT_COMPLETED" if source and source.role == "superadmin" else "USER_REASSIGNED_MANUAL"
             _add_account_audit(db, actor, target, action, str(previous_admin_id) if previous_admin_id is not None else None, str(destination.id))
             db.commit()
-            return {"user_id": target.id, "previous_admin_id": previous_admin_id, "new_admin_id": destination.id}
+            return {"user_id": target.id, "user_email": user_email, "user_name": user_name,
+                    "previous_admin_id": previous_admin_id, "previous_admin": previous_admin,
+                    "new_admin_id": destination.id,
+                    "new_admin": {"id": destination.id,
+                                  "name": destination.personal_name,
+                                  "email": destination.email}}
         except Exception:
             db.rollback()
             raise
@@ -451,9 +460,23 @@ def downgrade_admin_with_reassignment(actor_id: int, source_id: int, strategy: s
                 if dest.role == "superadmin" and strategy != "temporary":
                     return {"error": "invalid_destination"}
                 destinations[dest_id] = dest
+            reassigned_users = []
             for user in users:
                 destination = destinations[mapping[user.id]]
                 previous_id = user.admin_id
+                previous_admin = source
+                reassigned_users.append({
+                    "user_id": user.id, "user_email": user.email,
+                    "user_name": user.personal_name,
+                    "previous_admin_id": previous_id,
+                    "previous_admin": {"id": previous_admin.id,
+                                       "name": previous_admin.personal_name,
+                                       "email": previous_admin.email},
+                    "new_admin_id": destination.id,
+                    "new_admin": {"id": destination.id,
+                                  "name": destination.personal_name,
+                                  "email": destination.email},
+                })
                 user.admin_id = destination.id
                 method = "TEMPORARY" if destination.role == "superadmin" else strategy.upper()
                 _add_account_audit(db, actor, user, "USER_REASSIGNED_" + method,
@@ -465,7 +488,7 @@ def downgrade_admin_with_reassignment(actor_id: int, source_id: int, strategy: s
             _add_account_audit(db, actor, source, "ADMIN_DOWNGRADED", "admin", "user")
             db.commit()
             return {"source_admin_id": source_id, "role": "user", "reassigned_count": len(users),
-                    "strategy": strategy}
+                    "strategy": strategy, "reassigned_users": reassigned_users}
         except Exception:
             db.rollback()
             raise

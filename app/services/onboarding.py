@@ -19,7 +19,7 @@ def create_managed_account(email: str, *, role: str, admin_id: int | None = None
                        org_name=org_name, address=address, must_change_password=True,
                        temporary_password_expires_at=temporary_password_expires_at,
                        can_self_approve_posts=can_self_approve_posts)
-    if not send_onboarding_credentials_email(user["email"], temporary_password):
+    if not send_onboarding_credentials_email(user["email"], temporary_password, role=role):
         # Do not return the credential to an API caller; surface delivery failure clearly.
         raise RuntimeError("Account created but credential email delivery failed")
     return user

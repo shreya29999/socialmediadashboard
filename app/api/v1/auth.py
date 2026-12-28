@@ -699,6 +699,22 @@ def get_me(current_user: dict = Depends(get_current_user)):
     user = get_user_by_id(current_user["user_id"])
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    if user.get("role") == "user":
+        admin = (
+            get_user_by_id(user["admin_id"])
+            if user.get("admin_id") is not None
+            else None
+        )
+        admin_summary = (
+            {
+                "id": admin["id"],
+                "name": admin.get("personal_name") or admin.get("org_name"),
+                "email": admin["email"],
+            }
+            if admin and admin.get("role") == "admin"
+            else None
+        )
+        return {**user, "admin": admin_summary}
     return user
 
 
