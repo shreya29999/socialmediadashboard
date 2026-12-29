@@ -538,6 +538,7 @@ def publish_post_task(self, post_id: int):
 
         success_platforms = []
         failed_platforms = []
+        published_urls = {}
 
         logger.info("Platforms to publish: %s", platforms)
 
@@ -589,6 +590,8 @@ def publish_post_task(self, post_id: int):
                     raise Exception(f"Unknown platform: {platform}")
 
                 if result["success"]:
+                    if result.get("published_url"):
+                        published_urls[platform] = result["published_url"]
                     update_target_status(
                         target["id"],
                         "posted",
@@ -647,6 +650,7 @@ def publish_post_task(self, post_id: int):
                 post_content=post["content_text"],
                 platforms=success_platforms,
                 published_at=published_at,
+                published_urls=published_urls,
             )
             create_notification(
                 user_id=post["user_id"],
@@ -674,6 +678,7 @@ def publish_post_task(self, post_id: int):
                 post_content=post["content_text"],
                 platforms=success_platforms,
                 published_at=published_at,
+                published_urls=published_urls,
             )
             create_notification(
                 user_id=post["user_id"],
@@ -792,7 +797,21 @@ def _publish_to_facebook(
 
             data = response.json()
             if "id" in data:
-                return {"success": True, "post_id": data["id"]}
+                # Photo publishing returns the photo id in `id` and the
+                # published feed post id in `post_id`. Prefer the latter so
+                # the saved link opens the actual post in Facebook.
+                published_id = data.get("post_id") or data["id"]
+                published_url = f"https://www.facebook.com/{published_id}"
+                logger.info(
+                    "Facebook post published | post_id=%s | published_url=%s",
+                    published_id,
+                    published_url,
+                )
+                return {
+                    "success": True,
+                    "post_id": published_id,
+                    "published_url": published_url,
+                }
 
             logger.error("Facebook publish failed: %s", data)
             return {

@@ -47,6 +47,7 @@ from app.repositories.user_repository import (
     get_superadmin,
     save_password_reset_token,
     save_password_reset_approval_request,
+    approve_password_reset_request,
     approve_temporary_password_request,
     reject_password_reset_request,
     reset_user_password,
@@ -57,6 +58,7 @@ from app.repositories.user_repository import (
 from app.services.email import (
     send_password_reset_email,
     send_password_reset_approval_email,
+    send_temporary_password_approval_email,
     send_onboarding_otp_email,
     send_onboarding_credentials_email,
 )
@@ -308,8 +310,7 @@ def create_onboarding_password(req: CompleteOnboardingRequest):
     return {"message": "Password created. Please sign in with your new password."}
 
 
-@router.post("/forgot-password")
-def forgot_password(req: ForgotPasswordRequest):
+def _request_account_recovery(req: ForgotPasswordRequest, *, temporary_password: bool) -> dict:
     user = get_user_by_email(normalize_email(req.email))
     record_activity("auth.password_reset_requested", "authentication",
                     actor_email=normalize_email(req.email),
@@ -362,13 +363,18 @@ def forgot_password(req: ForgotPasswordRequest):
                     datetime.now(timezone.utc)
                     + timedelta(hours=PASSWORD_RESET_APPROVAL_EXPIRES_HOURS),
                 )
-                approval_url = (
-                    f"{BASE_URL.rstrip('/')}/auth/password-reset-approval"
-                    f"?token={quote(token)}"
+                approval_path = (
+                    "/auth/password-reset-approval"
+                    if temporary_password
+                    else "/auth/forgot-password-approval"
                 )
-                if not send_password_reset_approval_email(
-                    approver["email"], user["email"], approval_url
-                ):
+                approval_url = f"{BASE_URL.rstrip('/')}{approval_path}?token={quote(token)}"
+                send_approval_email = (
+                    send_temporary_password_approval_email
+                    if temporary_password
+                    else send_password_reset_approval_email
+                )
+                if not send_approval_email(approver["email"], user["email"], approval_url):
                     logger.error("Password reset approval email delivery failed")
             else:
                 logger.warning(
@@ -380,6 +386,16 @@ def forgot_password(req: ForgotPasswordRequest):
     return {
         "message": "If an account exists for this email, we will email the next steps."
     }
+
+
+@router.post("/forgot-password")
+def forgot_password(req: ForgotPasswordRequest):
+    return _request_account_recovery(req, temporary_password=False)
+
+
+@router.post("/request-temporary-password")
+def request_temporary_password(req: ForgotPasswordRequest):
+    return _request_account_recovery(req, temporary_password=True)
 
 
 @router.get("/password-reset-approval", response_class=HTMLResponse)
@@ -510,6 +526,136 @@ def password_reset_approval_page(token: str = Query(..., min_length=1, max_lengt
     )
 
 
+@router.get("/forgot-password-approval", response_class=HTMLResponse)
+def forgot_password_approval_page(token: str = Query(..., min_length=1, max_length=128)):
+    safe_token = escape(token, quote=True)
+    return HTMLResponse(
+        f"""<!doctype html>
+        <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <meta name="color-scheme" content="light">
+            <title>Password reset approval | SocialDesk</title>
+            <style>
+              * {{ box-sizing: border-box; }}
+              body {{
+                margin: 0;
+                min-height: 100vh;
+                display: grid;
+                place-items: center;
+                padding: 24px;
+                color: #172033;
+                background: radial-gradient(ellipse at 12% 8%, #dbeafe 0, transparent 40%),
+                            radial-gradient(ellipse at 90% 90%, #ede9fe 0, transparent 38%),
+                            #f5f7fb;
+                font-family: Inter, ui-sans-serif, system-ui, -apple-system,
+                  BlinkMacSystemFont, "Segoe UI", sans-serif;
+              }}
+              main {{
+                width: min(100%, 480px);
+                padding: 36px;
+                border: 1px solid #e7eaf0;
+                border-radius: 22px;
+                background: rgba(255, 255, 255, .96);
+                box-shadow: 0 24px 70px rgba(31, 45, 80, .12);
+              }}
+              .icon {{
+                width: 54px; height: 54px; display: grid; place-items: center;
+                margin-bottom: 24px; border: 1px solid #dbeafe;
+                border-radius: 16px; color: #2563eb; background: #eff6ff;
+              }}
+              .eyebrow {{
+                margin: 0 0 8px; color: #64748b; font-size: 12px;
+                font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
+              }}
+              h1 {{ margin: 0; font-size: clamp(25px, 5vw, 32px); letter-spacing: -.04em; }}
+              .description {{ margin: 12px 0 26px; color: #64748b; font-size: 15px; line-height: 1.65; }}
+              .actions {{ display: grid; gap: 12px; }}
+              button {{
+                width: 100%; min-height: 48px; padding: 12px 18px;
+                border: 1px solid transparent; border-radius: 11px;
+                font: inherit; font-size: 15px; font-weight: 650; cursor: pointer;
+                transition: transform .15s ease, box-shadow .15s ease, background .15s ease;
+              }}
+              button:hover {{ transform: translateY(-1px); }}
+              button:focus-visible {{ outline: 3px solid #93c5fd; outline-offset: 3px; }}
+              .approve {{ color: #fff; background: #2563eb; box-shadow: 0 8px 18px #2563eb30; }}
+              .approve:hover {{ background: #1d4ed8; }}
+              .reject {{ color: #475569; border-color: #e2e8f0; background: #fff; }}
+              .reject:hover {{ background: #f8fafc; }}
+              .note {{
+                margin: 22px 0 0; padding-top: 18px; border-top: 1px solid #eef0f4;
+                color: #8793a5; font-size: 12px; line-height: 1.6;
+              }}
+              @media (max-width: 480px) {{ main {{ padding: 28px 22px; }} }}
+              @media (prefers-reduced-motion: reduce) {{ button {{ transition: none; }} }}
+            </style>
+          </head>
+          <body>
+            <main>
+              <div class="icon" aria-hidden="true">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none"
+                     stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+                     stroke-linejoin="round">
+                  <rect x="4" y="10" width="16" height="11" rx="2"></rect>
+                  <path d="M8 10V7a4 4 0 0 1 8 0v3"></path>
+                  <circle cx="12" cy="15.5" r="1"></circle>
+                  <path d="M12 16.5v2"></path>
+                </svg>
+              </div>
+              <p class="eyebrow">Account security</p>
+              <h1>Password reset request</h1>
+              <p class="description">Review this request. If approved, the account owner will receive a secure link to choose a new password.</p>
+              <div class="actions">
+                <form method="post" action="/auth/forgot-password-approval/approve?token={safe_token}">
+                  <button class="approve" type="submit">Approve and send reset link</button>
+                </form>
+                <form method="post" action="/auth/forgot-password-approval/reject?token={safe_token}">
+                  <button class="reject" type="submit">Reject request</button>
+                </form>
+              </div>
+              <p class="note">The decision link is one-time and expires automatically. Approving sends the reset link only to the requester.</p>
+            </main>
+          </body>
+        </html>"""
+    )
+
+
+@router.post("/forgot-password-approval/{decision}", response_class=HTMLResponse)
+def decide_forgot_password(decision: str, token: str = Query(..., min_length=1, max_length=128)):
+    if decision not in {"approve", "reject"}:
+        raise HTTPException(status_code=404, detail="Not found")
+    token_hash = hash_token(token)
+    if decision == "reject":
+        if not reject_password_reset_request(token_hash):
+            return HTMLResponse(
+                "<h1>Request unavailable</h1><p>This request is invalid, expired, or already handled.</p>",
+                status_code=400,
+            )
+        return HTMLResponse("<h1>Request rejected</h1><p>No reset link was sent.</p>")
+
+    reset_token = generate_confirmation_token()
+    user_email = approve_password_reset_request(
+        token_hash,
+        hash_token(reset_token),
+        datetime.now(timezone.utc) + timedelta(minutes=PASSWORD_RESET_EXPIRES_MINUTES),
+    )
+    if not user_email:
+        return HTMLResponse(
+            "<h1>Request unavailable</h1><p>This request is invalid, expired, or already handled.</p>",
+            status_code=400,
+        )
+    reset_url = f"{FRONTEND_URL.rstrip('/')}/reset-password?token={quote(reset_token)}"
+    if not send_password_reset_email(user_email, reset_url, expires_minutes=PASSWORD_RESET_EXPIRES_MINUTES):
+        logger.error("Approved password reset email delivery failed")
+        return HTMLResponse(
+            "<h1>Approval recorded</h1><p>The reset email could not be delivered. Ask the requester to submit a new request.</p>",
+            status_code=502,
+        )
+    return HTMLResponse("<h1>Request approved</h1><p>A password reset link has been emailed to the requester.</p>")
+
+
 @router.post("/password-reset-approval/{decision}", response_class=HTMLResponse)
 def decide_password_reset(decision: str, token: str = Query(..., min_length=1, max_length=128)):
     if decision not in {"approve", "reject"}:
@@ -571,11 +717,11 @@ def forgot_password_page():
           <body>
             <main>
               <h1>Forgot your password?</h1>
-              <p>Enter your account email to request a fresh temporary password. Your admin or superadmin must approve it.</p>
+              <p>Enter your account email to request a password reset link. Your admin or superadmin must approve the request first.</p>
               <form id="forgot-form">
                 <label for="email">Email address</label>
                 <input id="email" type="email" required autocomplete="email">
-                <button type="submit">Request temporary password</button>
+                <button type="submit">Request password reset</button>
               </form>
               <p id="message" role="status"></p>
             </main>
@@ -599,6 +745,26 @@ def forgot_password_page():
           </body>
         </html>
         """
+    )
+
+
+@router.get("/request-temporary-password", response_class=HTMLResponse)
+def request_temporary_password_page():
+    return HTMLResponse(
+        """<!doctype html><html lang="en"><head><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Request temporary password</title></head>
+        <body style="font-family:Arial,sans-serif;max-width:420px;margin:12vh auto;padding:24px">
+        <h1>Request a temporary password</h1>
+        <p>Your admin or superadmin must approve this request.</p>
+        <form id="form"><label for="email">Account email</label><br>
+        <input id="email" type="email" required autocomplete="email" style="width:100%;padding:10px;margin:10px 0">
+        <button type="submit">Request temporary password</button></form><p id="message" role="status"></p>
+        <script>document.getElementById('form').addEventListener('submit',async e=>{e.preventDefault();
+        const r=await fetch('/auth/request-temporary-password',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({email:document.getElementById('email').value})});const d=await r.json();
+        document.getElementById('message').textContent=d.message||d.detail||'Unable to process request.';});</script>
+        </body></html>"""
     )
 
 

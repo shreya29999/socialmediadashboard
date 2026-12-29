@@ -23,6 +23,7 @@ def _subject_for_post(title: str | None, fallback: str) -> str:
     return subject or fallback
 from dotenv import load_dotenv
 import os
+import re
 
 load_dotenv()
 
@@ -33,12 +34,71 @@ SMTP_PASSWORD = os.getenv("SMTP_PASSWORD")
 SMTP_FROM     = os.getenv("SMTP_FROM_NAME", "Social Dashboard")
 
 
+
+def _email_document(content: str, preview: str = "") -> str:
+    """Wrap an email fragment in a consistent, responsive SocialDesk layout."""
+    safe_preview = escape_html(preview)
+    # Some existing templates already contain a complete HTML document.
+    # Extract their body so the shared wrapper never nests HTML documents.
+    body_match = re.search(r"<body\\b[^>]*>(.*?)</body\\s*>", content, flags=re.IGNORECASE | re.DOTALL)
+    if body_match:
+        content = body_match.group(1)
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="supported-color-schemes" content="light">
+  <title>SocialDesk</title>
+  <style>
+    body {{ margin:0 !important; padding:0 !important; background:#f3f6fb; }}
+    table {{ border-spacing:0; }}
+    img {{ border:0; max-width:100%; }}
+    a {{ -webkit-text-size-adjust:none; }}
+    @media only screen and (max-width: 620px) {{
+      .sd-outer {{ padding:18px 10px !important; }}
+      .sd-card {{ width:100% !important; }}
+      .sd-content {{ padding:24px 20px !important; }}
+      .sd-header {{ padding:22px 20px !important; }}
+      .sd-heading {{ font-size:23px !important; }}
+      .sd-button {{ display:block !important; text-align:center !important; margin:10px 0 !important; }}
+    }}
+  </style>
+</head>
+<body style="margin:0;padding:0;background:#f3f6fb;font-family:Arial,Helvetica,sans-serif;color:#172033;">
+  <div style="display:none!important;visibility:hidden;opacity:0;color:transparent;height:0;width:0;overflow:hidden;">{safe_preview}</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#f3f6fb;">
+    <tr><td class="sd-outer" align="center" style="padding:36px 14px;">
+      <table class="sd-card" role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border:1px solid #e5eaf2;border-radius:16px;overflow:hidden;">
+        <tr><td style="padding:17px 28px;background:#172554;color:#ffffff;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+            <tr>
+              <td style="font-size:18px;font-weight:700;letter-spacing:-.3px;color:#ffffff;">SocialDesk</td>
+              <td align="right" style="font-size:11px;letter-spacing:1px;text-transform:uppercase;color:#bfdbfe;">Social workspace</td>
+            </tr>
+          </table>
+        </td></tr>
+        <tr><td class="sd-content" style="padding:30px 32px;line-height:1.65;color:#334155;">
+          {content}
+        </td></tr>
+        <tr><td style="padding:17px 28px;border-top:1px solid #edf0f5;background:#fbfcfe;text-align:center;font-size:12px;line-height:1.5;color:#8793a5;">
+          This is an automated message from SocialDesk. Please do not reply to this email.
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>"""
+
+
 def send_email(to_email: str, subject: str, html_body: str):    
     try:
         msg = MIMEMultipart("alternative")
         msg["Subject"] = subject
         msg["From"]    = f"{SMTP_FROM} <{SMTP_EMAIL}>"
         msg["To"]      = to_email
+        html_body = _email_document(html_body, preview=subject)
         msg.attach(MIMEText(html_body, "html"))
         with smtplib.SMTP(SMTP_HOST, SMTP_PORT) as server:
             server.ehlo()
@@ -134,6 +194,29 @@ def send_password_reset_email(
 
 
 def send_password_reset_approval_email(
+    admin_email: str,
+    user_email: str,
+    approval_url: str,
+) -> bool:
+    html_body = f"""
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
+        <h2 style="color: #2c3e50;">Password reset requested</h2>
+        <p>{escape_html(user_email)} requested to reset their password.</p>
+        <p><a href="{escape_html(approval_url, quote=True)}"
+           style="background: #2563eb; color: white; padding: 10px 18px;
+                  text-decoration: none; border-radius: 6px;">Review request</a></p>
+        <p>You can approve or reject the request on the review page. If approved,
+           the requester will receive a one-time password reset link.</p>
+    </div>
+    """
+    return send_email(
+        to_email=admin_email,
+        subject="Password reset request approval",
+        html_body=html_body,
+    )
+
+
+def send_temporary_password_approval_email(
     admin_email: str,
     user_email: str,
     approval_url: str,
@@ -362,10 +445,25 @@ def send_success_email(
     to_email: str,
     post_content: str,
     platforms: list,
-    published_at: str
+    published_at: str,
+    published_urls: dict | None = None,
 ):
     
     platforms_text = _format_platforms(platforms)
+    published_urls = published_urls or {}
+    platform_labels = {
+        "facebook": "Facebook",
+        "instagram": "Instagram",
+        "linkedin": "LinkedIn",
+    }
+    platform_links = "".join(
+        f'<p style="margin: 20px 0;"><a href="{escape_html(published_urls[platform], quote=True)}" '
+        'style="display: inline-block; background: #2563eb; color: #ffffff; '
+        'padding: 12px 18px; border-radius: 6px; text-decoration: none; '
+        f'font-weight: bold;">View post on {platform_labels.get(platform, escape_html(platform.title()))}</a></p>'
+        for platform in platforms
+        if platform in published_urls and published_urls[platform]
+    )
 
     html_body = f"""
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
@@ -373,12 +471,13 @@ def send_success_email(
         <h2 style="color: #27ae60;">✅ Your post is live!</h2>
 
         <div style="background: #f4f4f4; padding: 15px; border-radius: 8px; margin: 20px 0;">
-            <p><strong>📝 Content:</strong> {post_content}</p>
-            <p><strong>📱 Published on:</strong> {platforms_text}</p>
-            <p><strong>🕐 Published at:</strong> {published_at}</p>
+            <p><strong>📝 Content:</strong> {escape_html(post_content or "")}</p>
+            <p><strong>📱 Published on:</strong> {escape_html(platforms_text)}</p>
+            <p><strong>🕐 Published at:</strong> {escape_html(published_at or "")}</p>
         </div>
 
         <p>Your post has been successfully published. Check your social accounts to see it live.</p>
+        {platform_links}
 
     </div>
     """
@@ -405,9 +504,9 @@ def send_failure_email(
         <h2 style="color: #e74c3c;">❌ Post publishing failed</h2>
 
         <div style="background: #f4f4f4; padding: 15px; border-radius: 8px; margin: 20px 0;">
-            <p><strong>📝 Content:</strong> {post_content}</p>
-            <p><strong>📱 Failed on:</strong> {platforms_text}</p>
-            <p><strong>⚠️ Reason:</strong> {error}</p>
+            <p><strong>📝 Content:</strong> {escape_html(post_content or "")}</p>
+            <p><strong>📱 Failed on:</strong> {escape_html(platforms_text)}</p>
+            <p><strong>⚠️ Reason:</strong> {escape_html(error or "")}</p>
         </div>
 
         <p>Please check your connected accounts and try again from your dashboard.</p>
@@ -430,8 +529,8 @@ def send_expired_email(
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
         <h2 style="color: #e67e22;">⚠️ Post expired without approval</h2>
         <div style="background: #f4f4f4; padding: 15px; border-radius: 8px; margin: 20px 0;">
-            <p><strong>📝 Content:</strong> {post_content}</p>
-            <p><strong>🕐 Was scheduled for:</strong> {scheduled_at}</p>
+            <p><strong>📝 Content:</strong> {escape_html(post_content or "")}</p>
+            <p><strong>🕐 Was scheduled for:</strong> {escape_html(scheduled_at or "")}</p>
         </div>
         <p>This post was not approved in time and has been cancelled. </p>
         <p>You can reschedule it from your dashboard.</p>
