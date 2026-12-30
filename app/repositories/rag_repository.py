@@ -101,7 +101,8 @@ def get_chat_history(user_id: int, limit: int = 6):
                 RagChatHistory.content,
             )
             .where(RagChatHistory.user_id == user_id)
-            .order_by(RagChatHistory.created_at.desc())
+            # ID is a stable tie-breaker when two turns share a timestamp.
+            .order_by(RagChatHistory.created_at.desc(), RagChatHistory.id.desc())
             .limit(limit)
         ).all()
 
