@@ -489,6 +489,48 @@ def send_success_email(
     )
 
 
+def send_admin_post_published_email(
+    to_email: str,
+    user_email: str,
+    post_content: str,
+    platforms: list,
+    published_at: str,
+    published_urls: dict | None = None,
+):
+    """Tell the assigned admin that a user's post is live."""
+    published_urls = published_urls or {}
+    platform_labels = {
+        "facebook": "Facebook",
+        "instagram": "Instagram",
+        "linkedin": "LinkedIn",
+    }
+    platform_links = "".join(
+        f'<p style="margin: 20px 0;"><a href="{escape_html(published_urls[platform], quote=True)}" '
+        'style="display: inline-block; background: #2563eb; color: #ffffff; '
+        'padding: 12px 18px; border-radius: 6px; text-decoration: none; '
+        f'font-weight: bold;">View post on {platform_labels.get(platform, escape_html(platform.title()))}</a></p>'
+        for platform in platforms
+        if platform in published_urls and published_urls[platform]
+    )
+    html_body = f"""
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto;">
+        <h2 style="color: #27ae60;">A user's post is live</h2>
+        <div style="background: #f4f4f4; padding: 15px; border-radius: 8px; margin: 20px 0;">
+            <p><strong>User:</strong> {escape_html(user_email or "")}</p>
+            <p><strong>Content:</strong> {escape_html(post_content or "")}</p>
+            <p><strong>Published on:</strong> {escape_html(_format_platforms(platforms))}</p>
+            <p><strong>Published at:</strong> {escape_html(published_at or "")}</p>
+        </div>
+        {platform_links}
+    </div>
+    """
+    return send_email(
+        to_email=to_email,
+        subject="A user's post is now live",
+        html_body=html_body,
+    )
+
+
 def send_failure_email(
     to_email: str,
     post_content: str,

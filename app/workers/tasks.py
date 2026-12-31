@@ -41,6 +41,7 @@ from app.repositories.social_account_repository import get_social_account_by_id
 from app.repositories.user_repository import get_user_by_id, get_users_with_complete_profiles
 from app.services.email import (
     send_success_email,
+    send_admin_post_published_email,
     send_failure_email,
     send_expired_email,
     send_admin_approval_email,
@@ -652,6 +653,16 @@ def publish_post_task(self, post_id: int):
                 published_at=published_at,
                 published_urls=published_urls,
             )
+            admin = get_user_by_id(user.get("admin_id")) if user.get("admin_id") else None
+            if admin and admin.get("email"):
+                send_admin_post_published_email(
+                    to_email=admin["email"],
+                    user_email=user.get("email", ""),
+                    post_content=post["content_text"],
+                    platforms=success_platforms,
+                    published_at=published_at,
+                    published_urls=published_urls,
+                )
             create_notification(
                 user_id=post["user_id"],
                 type="post_published",
@@ -680,6 +691,16 @@ def publish_post_task(self, post_id: int):
                 published_at=published_at,
                 published_urls=published_urls,
             )
+            admin = get_user_by_id(user.get("admin_id")) if user.get("admin_id") else None
+            if admin and admin.get("email"):
+                send_admin_post_published_email(
+                    to_email=admin["email"],
+                    user_email=user.get("email", ""),
+                    post_content=post["content_text"],
+                    platforms=success_platforms,
+                    published_at=published_at,
+                    published_urls=published_urls,
+                )
             create_notification(
                 user_id=post["user_id"],
                 type="post_published",
