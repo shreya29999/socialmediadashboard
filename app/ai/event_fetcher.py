@@ -1832,14 +1832,14 @@ def answer_rag_query(user_id: int, query: str) -> dict:
             such as 'my posts' or 'my analytics'.
             """
 
-            text = text.lower().strip()
+            text = text.casefold().strip()
 
             categories = {
                 "post_management": [
                     "post", "posts", "draft", "drafts",
                     "publish", "published", "publishing",
                     "schedule", "scheduled", "scheduling",
-                    "content", "caption", "approval",
+                    "caption", "approval",
                     "rejected", "pending"
                 ],
 
@@ -1853,7 +1853,7 @@ def answer_rag_query(user_id: int, query: str) -> dict:
 
                 "brand_management": [
                     "brand", "brands", "organization",
-                    "organizations", "company"
+                    "organizations"
                 ],
 
                 "social_integration": [
@@ -1871,8 +1871,7 @@ def answer_rag_query(user_id: int, query: str) -> dict:
 
                 "activity_management": [
                     "activity log", "audit log",
-                    "login history", "user activity",
-                    "activity", "history"
+                    "login history", "user activity"
                 ],
 
                 "profile_management": [
@@ -1890,7 +1889,7 @@ def answer_rag_query(user_id: int, query: str) -> dict:
             detected = []
 
             for category, keywords in categories.items():
-                if any(keyword in text for keyword in keywords):
+                if any(re.search(rf"(?<!\w){re.escape(keyword)}(?!\w)", text) for keyword in keywords):
                     detected.append(category)
 
             socialdesk_terms = [
@@ -1910,11 +1909,19 @@ def answer_rag_query(user_id: int, query: str) -> dict:
                 "my content",
                 "my connected accounts",
                 "my approvals",
+                "mere posts",
+                "meri post",
+                "mera account",
+                "meri profile",
+                "मेरे पोस्ट",
+                "मेरी पोस्ट",
+                "मेरा अकाउंट",
+                "मेरी प्रोफाइल",
             ]
 
             is_socialdesk = (
                 bool(detected)
-                or any(term in text for term in socialdesk_terms)
+                or any(re.search(rf"(?<!\w){re.escape(term)}(?!\w)", text) for term in socialdesk_terms)
             )
 
             return {
@@ -2003,23 +2010,28 @@ def answer_rag_query(user_id: int, query: str) -> dict:
                 "previous one",
                 "above",
                 "same",
-                "it",
-                "they",
-                "them",
-                "those",
+                "why",
+                "aur kya",
+                "iska kya",
+                "उनके बारे में",
+                "इसके बारे में",
             ]
 
             return (
-                len(text.split()) <= 8
-                or any(
-                    phrase in text
-                    for phrase in follow_up_phrases
-                )
+                any(re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", text)
+                    for phrase in follow_up_phrases)
             )
+
+        casual_conversation = bool(re.fullmatch(
+            r"[\W_]*(?:hi|hello|hey|good morning|good evening|thanks|thank you|"
+            r"bye|lol|haha|हाय|नमस्ते|नमस्कार|धन्यवाद|हाहा)[\W_]*",
+            query.casefold(),
+        ))
 
         needs_history = (
             bool(clean_history)
             and needs_conversation_context(query)
+            and not casual_conversation
         )
 
         # Keep only the most relevant recent turns.
@@ -2042,13 +2054,20 @@ def answer_rag_query(user_id: int, query: str) -> dict:
                 f"Current follow-up question: {query}"
             )
 
+        previous_query_is_socialdesk = bool(
+            previous_user_query and detect_intent(previous_user_query)["is_socialdesk"]
+        )
+        should_retrieve = intent["is_socialdesk"] or (
+            needs_history and previous_query_is_socialdesk
+        )
+
         # --------------------------------------------------
         # 5. RAG DOCUMENT RETRIEVAL
         # --------------------------------------------------
 
         context_parts = []
 
-        if intent["is_socialdesk"] or needs_history:
+        if should_retrieve:
 
             docs = retrieve_rag_documents(
                 user_id=user_id,
@@ -2171,6 +2190,11 @@ Your responsibilities include:
 ==================================================
 
 - Answer the user's actual question.
+- Reply in the language and style the user used. Understand Hindi in Devanagari,
+  Hinglish written in Latin script, and English; follow code-switching naturally.
+- Treat greetings, thanks, jokes, casual chat, and unrelated questions as normal
+  conversation. Do not force them into SocialDesk workflows.
+- Ask one concise clarifying question when the request is genuinely ambiguous.
 - Give the direct answer first.
 - Use clear and natural language.
 - Keep straightforward answers concise.
