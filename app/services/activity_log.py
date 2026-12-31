@@ -1,6 +1,7 @@
 """Best-effort writes for the durable security and product activity trail."""
 
 from app.core.logging import logger
+from app.core.request_context import request_ip_address
 from app.db.models import ActivityLog
 from app.db.session import SessionLocal
 
@@ -22,6 +23,7 @@ def record_activity(
     ip_address: str | None = None,
 ) -> None:
     """Persist event snapshots; never include credentials or full post content."""
+    ip_address = ip_address or request_ip_address.get()
     actor_user_id = (actor or {}).get("user_id", (actor or {}).get("id"))
     actor_email = actor_email or (actor or {}).get("email")
     actor_role = actor_role or (actor or {}).get("role")

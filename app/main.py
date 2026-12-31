@@ -18,6 +18,7 @@ from app.api.v1.users import router as users_router
 
 from app.core.config import configure_cloudinary
 from app.core.logging import logger
+from app.core.request_context import RequestContextMiddleware
 
 configure_cloudinary()
 
@@ -26,6 +27,8 @@ app = FastAPI(
     description="Automate your social media posts",
     version="2.0.0",
 )
+
+app.add_middleware(RequestContextMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
